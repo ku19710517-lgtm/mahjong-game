@@ -249,16 +249,22 @@ class MahjongRenderer {
     }
     
     init() {
+        // 設置 canvas 尺寸
         this.canvas.width = window.innerWidth;
         this.canvas.height = window.innerHeight;
         
         // 確保 canvas 正確顯示
         this.canvas.style.width = '100%';
         this.canvas.style.height = '100%';
+        this.canvas.style.position = 'absolute';
+        this.canvas.style.top = '0';
+        this.canvas.style.left = '0';
         
         window.addEventListener('resize', () => this.onResize());
         this.canvas.addEventListener('click', (e) => this.onClick(e));
         this.canvas.addEventListener('touchstart', (e) => this.onTouch(e));
+        
+        console.log('Canvas initialized:', this.canvas.width, 'x', this.canvas.height);
     }
     
     drawTile(tile, x, y, isSelected = false) {
@@ -315,7 +321,9 @@ class MahjongRenderer {
         const spacing = 5;
         const totalWidth = hand.length * (tileWidth + spacing);
         const startX = Math.max(10, (this.canvas.width - totalWidth) / 2);
-        const y = this.canvas.height - tileHeight - 50;  // 距離底部 50px
+        const y = this.canvas.height - tileHeight - 150;  // 距離底部 150px（避開玩家標籤）
+        
+        console.log('updateHand - canvas:', this.canvas.width, 'x', this.canvas.height, 'hand:', hand.length, 'startX:', startX, 'y:', y);
         
         hand.forEach((tile, index) => {
             const x = startX + index * (tileWidth + spacing);
@@ -327,6 +335,8 @@ class MahjongRenderer {
                 tileIndex: index
             });
         });
+        
+        console.log('tileMeshes count:', this.tileMeshes.length);
     }
     
     highlightTile(mesh) {
@@ -374,6 +384,11 @@ class MahjongRenderer {
         // 清空畫布
         ctx.fillStyle = CONFIG.COLORS.table;
         ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        
+        // 調試：打印 tileMeshes 數量
+        if (this.tileMeshes.length > 0) {
+            console.log('Rendering', this.tileMeshes.length, 'tiles');
+        }
         
         // draws tiles
         for (let mesh of this.tileMeshes) {
