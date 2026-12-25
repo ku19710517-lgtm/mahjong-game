@@ -201,7 +201,7 @@ class GameState {
     drawTile(playerIndex) {
         if (this.wall.length === 0) return null;
         const tile = this.wall.pop();
-        // 注意：花牌不加入手牌，由調用者處理
+        this.players[playerIndex].push(tile);  // 加入手牌
         return tile;
     }
     
@@ -578,21 +578,19 @@ class MahjongGame {
             return;
         }
         
-        // 處理花牌：亮出並補充
+        // 處理花牌：亮出並補充（花牌不佔手牌位置）
         let flowerCount = 0;
         while (tile && tile.suit === 'HUA') {
             flowerCount++;
             this.showMessage(`摸到花牌！(${flowerCount})`);
-            // 花牌不加入手牌，直接補充下一張
+            // 從手牌移除花牌，補充新牌
+            this.state.players[0].pop();
             tile = this.state.drawTile(0);
             if (!tile) {
                 this.endGame('流局');
                 return;
             }
         }
-        
-        // 非花牌加入手牌
-        this.state.players[0].push(tile);
         
         this.renderer.updateHand(0, this.state.players[0]);
         this.updateUI();
@@ -614,22 +612,19 @@ class MahjongGame {
             return;
         }
         
-        // 處理花牌：亮出並補充
+        // 處理花牌：亮出並補充（花牌不佔手牌位置）
         let flowerCount = 0;
         while (tile && tile.suit === 'HUA') {
             flowerCount++;
-            // AI 摸到花牌，顯示訊息
             this.showMessage(`玩家 ${player + 1} 摸到花牌！(${flowerCount})`);
-            // 花牌不加入手牌，直接補充下一張
+            // 從手牌移除花牌，補充新牌
+            this.state.players[player].pop();
             tile = this.state.drawTile(player);
             if (!tile) {
                 this.endGame('流局');
                 return;
             }
         }
-        
-        // 非花牌加入手牌
-        this.state.players[player].push(tile);
         
         // AI 檢查胡牌
         if (this.state.checkWin(this.state.players[player])) {
