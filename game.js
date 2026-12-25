@@ -201,7 +201,7 @@ class GameState {
     drawTile(playerIndex) {
         if (this.wall.length === 0) return null;
         const tile = this.wall.pop();
-        this.players[playerIndex].push(tile);
+        // 注意：花牌不加入手牌，由調用者處理
         return tile;
     }
     
@@ -570,12 +570,29 @@ class MahjongGame {
         }
     }
     
+    // 玩家回合：處理花牌邏輯
     playerDraw() {
-        const tile = this.state.drawTile(0);
+        let tile = this.state.drawTile(0);
         if (!tile) {
             this.endGame('流局');
             return;
         }
+        
+        // 處理花牌：亮出並補充
+        let flowerCount = 0;
+        while (tile && tile.suit === 'HUA') {
+            flowerCount++;
+            this.showMessage(`摸到花牌！(${flowerCount})`);
+            // 花牌不加入手牌，直接補充下一張
+            tile = this.state.drawTile(0);
+            if (!tile) {
+                this.endGame('流局');
+                return;
+            }
+        }
+        
+        // 非花牌加入手牌
+        this.state.players[0].push(tile);
         
         this.renderer.updateHand(0, this.state.players[0]);
         this.updateUI();
@@ -590,12 +607,29 @@ class MahjongGame {
     aiTurn() {
         const player = this.state.currentPlayer;
         
-        // AI 摸牌
-        const tile = this.state.drawTile(player);
+        // AI 摸牌：處理花牌邏輯
+        let tile = this.state.drawTile(player);
         if (!tile) {
             this.endGame('流局');
             return;
         }
+        
+        // 處理花牌：亮出並補充
+        let flowerCount = 0;
+        while (tile && tile.suit === 'HUA') {
+            flowerCount++;
+            // AI 摸到花牌，顯示訊息
+            this.showMessage(`玩家 ${player + 1} 摸到花牌！(${flowerCount})`);
+            // 花牌不加入手牌，直接補充下一張
+            tile = this.state.drawTile(player);
+            if (!tile) {
+                this.endGame('流局');
+                return;
+            }
+        }
+        
+        // 非花牌加入手牌
+        this.state.players[player].push(tile);
         
         // AI 檢查胡牌
         if (this.state.checkWin(this.state.players[player])) {
