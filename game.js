@@ -3,8 +3,8 @@
 
 // ==================== 遊戲配置 ====================
 const CONFIG = {
-    TILE_WIDTH: 60,
-    TILE_HEIGHT: 80,
+    TILE_WIDTH: 40,   // 縮小牌寬度（從 60 改為 40）
+    TILE_HEIGHT: 60,  // 縮小牌高度（從 80 改為 60）
     HAND_SIZE: 16,
     AI_THINK_TIME: 1000,
     COLORS: {
@@ -263,8 +263,6 @@ class MahjongRenderer {
         window.addEventListener('resize', () => this.onResize());
         this.canvas.addEventListener('click', (e) => this.onClick(e));
         this.canvas.addEventListener('touchstart', (e) => this.onTouch(e));
-        
-        console.log('Canvas initialized:', this.canvas.width, 'x', this.canvas.height);
     }
     
     drawTile(tile, x, y, isSelected = false) {
@@ -278,7 +276,7 @@ class MahjongRenderer {
         
         // 邊框
         ctx.strokeStyle = '#222222';
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 2;
         ctx.strokeRect(x, y, w, h);
         
         // 牌面內容
@@ -288,20 +286,20 @@ class MahjongRenderer {
         
         if (tile.suit === 'WAN' || tile.suit === 'TONG' || tile.suit === 'TIAO') {
             // 數字
-            ctx.font = 'bold 32px "Microsoft JhengHei", Arial';
+            ctx.font = 'bold 20px "Microsoft JhengHei", Arial';
             ctx.fillText(tile.num.toString(), x + w/2, y + h/3);
             
             // 花色符號
-            ctx.font = 'bold 24px "Microsoft JhengHei", Arial';
+            ctx.font = 'bold 16px "Microsoft JhengHei", Arial';
             ctx.fillText(TILE_TYPES[tile.suit].symbol, x + w/2, y + 2*h/3);
         } else if (tile.suit === 'HUA') {
             // 花牌
-            ctx.font = 'bold 28px "Microsoft JhengHei", Arial';
+            ctx.font = 'bold 18px "Microsoft JhengHei", Arial';
             const huaSymbols = ['🌸', '🌺', '🎋', '🌼'];
             ctx.fillText(huaSymbols[tile.num - 1] || '花', x + w/2, y + h/2);
         } else {
             // 風牌、三元牌
-            ctx.font = 'bold 36px "Microsoft JhengHei", Arial';
+            ctx.font = 'bold 24px "Microsoft JhengHei", Arial';
             ctx.fillText(TILE_TYPES[tile.suit].symbol, x + w/2, y + h/2);
         }
     }
@@ -315,15 +313,13 @@ class MahjongRenderer {
             return true;
         });
         
-        // 添加新的牌 - 確保在畫面內
+        // 添加新的牌 - 確保 16 張牌都能顯示
         const tileWidth = CONFIG.TILE_WIDTH;
         const tileHeight = CONFIG.TILE_HEIGHT;
-        const spacing = 5;
+        const spacing = 3;  // 縮小間距
         const totalWidth = hand.length * (tileWidth + spacing);
-        const startX = Math.max(10, (this.canvas.width - totalWidth) / 2);
-        const y = this.canvas.height - tileHeight - 150;  // 距離底部 150px（避開玩家標籤）
-        
-        console.log('updateHand - canvas:', this.canvas.width, 'x', this.canvas.height, 'hand:', hand.length, 'startX:', startX, 'y:', y);
+        const startX = Math.max(5, (this.canvas.width - totalWidth) / 2);
+        const y = this.canvas.height - tileHeight - 120;  // 距離底部 120px
         
         hand.forEach((tile, index) => {
             const x = startX + index * (tileWidth + spacing);
@@ -335,8 +331,6 @@ class MahjongRenderer {
                 tileIndex: index
             });
         });
-        
-        console.log('tileMeshes count:', this.tileMeshes.length);
     }
     
     highlightTile(mesh) {
@@ -385,12 +379,7 @@ class MahjongRenderer {
         ctx.fillStyle = CONFIG.COLORS.table;
         ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
         
-        // 調試：打印 tileMeshes 數量
-        if (this.tileMeshes.length > 0) {
-            console.log('Rendering', this.tileMeshes.length, 'tiles');
-        }
-        
-        // draws tiles
+        // 繪製牌
         for (let mesh of this.tileMeshes) {
             this.drawTile(mesh.tile, mesh.x, mesh.y, mesh.isSelected);
         }
