@@ -448,10 +448,16 @@ class MahjongRenderer {
             ctx.font = 'bold 18px "Microsoft JhengHei", Arial';
             const huaSymbols = ['🌸', '🌺', '🎋', '🌼'];
             ctx.fillText(huaSymbols[tile.num - 1] || '花', x + w/2, y + h/2);
-        } else {
-            // 風牌、三元牌
+        } else if (tile.suit === 'FENG') {
+            // 風牌：東南西北
+            const fengNames = ['東', '南', '西', '北'];
             ctx.font = 'bold 24px "Microsoft JhengHei", Arial';
-            ctx.fillText(TILE_TYPES[tile.suit].symbol, x + w/2, y + h/2);
+            ctx.fillText(fengNames[tile.num - 1] || '風', x + w/2, y + h/2);
+        } else if (tile.suit === 'SANYUAN') {
+            // 三元牌：中發白
+            const sanyuanNames = ['中', '發', '白'];
+            ctx.font = 'bold 24px "Microsoft JhengHei", Arial';
+            ctx.fillText(sanyuanNames[tile.num - 1] || '元', x + w/2, y + h/2);
         }
     }
     
