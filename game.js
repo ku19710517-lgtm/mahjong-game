@@ -3,17 +3,16 @@
 
 // ==================== 遊戲配置 ====================
 const CONFIG = {
-    TILE_WIDTH: 0.8,
-    TILE_HEIGHT: 1.2,
-    TILE_DEPTH: 0.3,
+    TILE_WIDTH: 60,
+    TILE_HEIGHT: 80,
     HAND_SIZE: 16,
     AI_THINK_TIME: 1000,
     COLORS: {
-        table: 0x4a9c5c,
-        tile: 0xffffff,
-        tileBack: 0x2c5aa0,
-        highlight: 0xffff00,
-        selected: 0xff6b6b
+        table: '#4a9c5c',
+        tile: '#ffffff',
+        tileBack: '#2c5aa0',
+        highlight: '#ffff00',
+        selected: '#ff6b6b'
     }
 };
 
@@ -238,15 +237,11 @@ class MahjongAI {
     }
 }
 
-// ==================== 3D 渲染 ====================
+// ==================== 2D 渲染 ====================
 class MahjongRenderer {
     constructor() {
-        this.scene = new THREE.Scene();
-        this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
-        this.renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('gameCanvas'), antialias: true });
-        this.raycaster = new THREE.Raycaster();
-        this.mouse = new THREE.Vector2();
-        
+        this.canvas = document.getElementById('gameCanvas');
+        this.ctx = this.canvas.getContext('2d');
         this.tileMeshes = [];
         this.selectedTile = null;
         
@@ -254,149 +249,109 @@ class MahjongRenderer {
     }
     
     init() {
-        this.renderer.setSize(window.innerWidth, window.innerHeight);
-        this.renderer.setClearColor(0x87ceeb); // 天空藍
+        this.canvas.width = window.innerWidth;
+        this.canvas.height = window.innerHeight;
         
-        // 相機位置（俯視角度，看向中心）
-        this.camera.position.set(0, 6, 5);  // 俯視角度
-        this.camera.lookAt(0, 0, 0);  // 看向中心
+        // 確保 canvas 正確顯示
+        this.canvas.style.width = '100%';
+        this.canvas.style.height = '100%';
         
-        // 燈光
-        const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
-        this.scene.add(ambientLight);
-        
-        const directionalLight = new THREE.DirectionalLight(0xffffff, 1.0);
-        directionalLight.position.set(5, 10, 5);
-        this.scene.add(directionalLight);
-        
-        // 牌桌
-        const tableGeometry = new THREE.BoxGeometry(12, 0.5, 12);
-        const tableMaterial = new THREE.MeshLambertMaterial({ color: CONFIG.COLORS.table });
-        const table = new THREE.Mesh(tableGeometry, tableMaterial);
-        table.position.y = -0.25;
-        this.scene.add(table);
-        
-        // 事件監聽
         window.addEventListener('resize', () => this.onResize());
-        this.renderer.domElement.addEventListener('click', (e) => this.onClick(e));
-        this.renderer.domElement.addEventListener('touchstart', (e) => this.onTouch(e));
+        this.canvas.addEventListener('click', (e) => this.onClick(e));
+        this.canvas.addEventListener('touchstart', (e) => this.onTouch(e));
     }
     
-    createTileMesh(tile, position, rotation = 0) {
-        const geometry = new THREE.BoxGeometry(CONFIG.TILE_WIDTH, CONFIG.TILE_HEIGHT, CONFIG.TILE_DEPTH);
+    drawTile(tile, x, y, isSelected = false) {
+        const ctx = this.ctx;
+        const w = CONFIG.TILE_WIDTH;
+        const h = CONFIG.TILE_HEIGHT;
         
-        // 牌面紋理 - 超高解析度讓手機看得清楚
-        const canvas = document.createElement('canvas');
-        canvas.width = 512;  // 再加倍解析度
-        canvas.height = 768;
-        const ctx = canvas.getContext('2d');
+        // 牌背景
+        ctx.fillStyle = isSelected ? CONFIG.COLORS.selected : CONFIG.COLORS.tile;
+        ctx.fillRect(x, y, w, h);
         
-        // 背景 - 白色帶圓角邊框
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, 512, 768);
-        
-        // 邊框 - 更粗更明顯
+        // 邊框
         ctx.strokeStyle = '#222222';
-        ctx.lineWidth = 8;
-        ctx.strokeRect(4, 4, 504, 760);
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x, y, w, h);
         
-        // 牌面內容 - 使用更好的中文字體
+        // 牌面內容
         ctx.fillStyle = TILE_TYPES[tile.suit].color;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         
-        // 設定中文字體（優先使用微軟正黑體）
-        ctx.font = 'bold 120px "Microsoft JhengHei", "PingFang TC", "SimHei", Arial';
-        
         if (tile.suit === 'WAN' || tile.suit === 'TONG' || tile.suit === 'TIAO') {
-            // 數字 - 超大超清晰
-            ctx.font = 'bold 160px "Microsoft JhengHei", "PingFang TC", "SimHei", Arial';
-            ctx.fillText(tile.num.toString(), 256, 200);
+            // 數字
+            ctx.font = 'bold 32px "Microsoft JhengHei", Arial';
+            ctx.fillText(tile.num.toString(), x + w/2, y + h/3);
             
-            // 花色符號 - 大且清晰
-            ctx.font = 'bold 100px "Microsoft JhengHei", "PingFang TC", "SimHei", Arial';
-            ctx.fillText(TILE_TYPES[tile.suit].symbol, 256, 500);
+            // 花色符號
+            ctx.font = 'bold 24px "Microsoft JhengHei", Arial';
+            ctx.fillText(TILE_TYPES[tile.suit].symbol, x + w/2, y + 2*h/3);
         } else if (tile.suit === 'HUA') {
-            // 花牌 - 特殊設計
-            ctx.font = 'bold 140px "Microsoft JhengHei", "PingFang TC", "SimHei", Arial';
+            // 花牌
+            ctx.font = 'bold 28px "Microsoft JhengHei", Arial';
             const huaSymbols = ['🌸', '🌺', '🎋', '🌼'];
-            ctx.fillText(huaSymbols[tile.num - 1] || '花', 256, 384);
+            ctx.fillText(huaSymbols[tile.num - 1] || '花', x + w/2, y + h/2);
         } else {
-            // 風牌、三元牌 - 超大字體
-            ctx.font = 'bold 180px "Microsoft JhengHei", "PingFang TC", "SimHei", Arial';
-            ctx.fillText(TILE_TYPES[tile.suit].symbol, 256, 384);
+            // 風牌、三元牌
+            ctx.font = 'bold 36px "Microsoft JhengHei", Arial';
+            ctx.fillText(TILE_TYPES[tile.suit].symbol, x + w/2, y + h/2);
         }
-        
-        const texture = new THREE.CanvasTexture(canvas);
-        texture.needsUpdate = true;
-        
-        // 使用 MeshBasicMaterial 確保在所有裝置上都看得見（不受光照影響）
-        const materials = [
-            new THREE.MeshBasicMaterial({ color: CONFIG.COLORS.tile }), // right
-            new THREE.MeshBasicMaterial({ color: CONFIG.COLORS.tile }), // left
-            new THREE.MeshBasicMaterial({ color: CONFIG.COLORS.tile }), // top
-            new THREE.MeshBasicMaterial({ color: CONFIG.COLORS.tileBack }), // bottom
-            new THREE.MeshBasicMaterial({ map: texture }), // front - 牌面
-            new THREE.MeshBasicMaterial({ color: CONFIG.COLORS.tile })  // back
-        ];
-        
-        const mesh = new THREE.Mesh(geometry, materials);
-        mesh.position.copy(position);
-        mesh.rotation.y = rotation;
-        mesh.userData = { tile, type: 'tile' };
-        
-        return mesh;
     }
     
     updateHand(playerIndex, hand) {
         // 移除舊的牌
         this.tileMeshes = this.tileMeshes.filter(mesh => {
-            if (mesh.userData.playerIndex === playerIndex) {
-                this.scene.remove(mesh);
+            if (mesh.playerIndex === playerIndex) {
                 return false;
             }
             return true;
         });
         
-        // 添加新的牌 - 使用更大的牌和更好的位置
-        const tileSpacing = 1.0;  // 固定間距
-        const startX = -(hand.length * tileSpacing) / 2;
+        // 添加新的牌 - 確保在畫面內
+        const tileWidth = CONFIG.TILE_WIDTH;
+        const tileHeight = CONFIG.TILE_HEIGHT;
+        const spacing = 5;
+        const totalWidth = hand.length * (tileWidth + spacing);
+        const startX = Math.max(10, (this.canvas.width - totalWidth) / 2);
+        const y = this.canvas.height - tileHeight - 50;  // 距離底部 50px
+        
         hand.forEach((tile, index) => {
-            const x = startX + index * tileSpacing;
-            const z = 0;  // 牌在中心
-            const y = 0.5;  // 稍微抬高
-            const mesh = this.createTileMesh(tile, new THREE.Vector3(x, y, z));
-            mesh.userData.playerIndex = playerIndex;
-            mesh.userData.tileIndex = index;
-            this.scene.add(mesh);
-            this.tileMeshes.push(mesh);
+            const x = startX + index * (tileWidth + spacing);
+            this.tileMeshes.push({
+                tile,
+                x,
+                y,
+                playerIndex,
+                tileIndex: index
+            });
         });
     }
     
     highlightTile(mesh) {
         if (this.selectedTile) {
-            this.selectedTile.material[4].color.setHex(0xffffff);
+            this.selectedTile.isSelected = false;
         }
         this.selectedTile = mesh;
         if (mesh) {
-            mesh.material[4].color.setHex(CONFIG.COLORS.selected);
-            mesh.position.y += 0.2;
+            mesh.isSelected = true;
         }
     }
     
     onClick(event) {
-        this.mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
-        this.mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+        const rect = this.canvas.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
         
-        this.raycaster.setFromCamera(this.mouse, this.camera);
-        const intersects = this.raycaster.intersectObjects(this.tileMeshes);
-        
-        if (intersects.length > 0) {
-            const mesh = intersects[0].object;
-            if (mesh.userData.playerIndex === 0) { // 只允許點擊自己的牌
-                this.highlightTile(mesh);
-                if (window.game) {
-                    window.game.onTileClick(mesh.userData.tileIndex);
+        for (let mesh of this.tileMeshes) {
+            if (x >= mesh.x && x <= mesh.x + CONFIG.TILE_WIDTH &&
+                y >= mesh.y && y <= mesh.y + CONFIG.TILE_HEIGHT) {
+                if (mesh.playerIndex === 0) {
+                    this.highlightTile(mesh);
+                    if (window.game) {
+                        window.game.onTileClick(mesh.tileIndex);
+                    }
                 }
             }
         }
@@ -409,13 +364,21 @@ class MahjongRenderer {
     }
     
     onResize() {
-        this.camera.aspect = window.innerWidth / window.innerHeight;
-        this.camera.updateProjectionMatrix();
-        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.canvas.width = window.innerWidth;
+        this.canvas.height = window.innerHeight;
     }
     
     render() {
-        this.renderer.render(this.scene, this.camera);
+        const ctx = this.ctx;
+        
+        // 清空畫布
+        ctx.fillStyle = CONFIG.COLORS.table;
+        ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        
+        // draws tiles
+        for (let mesh of this.tileMeshes) {
+            this.drawTile(mesh.tile, mesh.x, mesh.y, mesh.isSelected);
+        }
     }
 }
 
