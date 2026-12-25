@@ -23,7 +23,8 @@ const TILE_TYPES = {
     TONG: { name: '筒', symbol: '筒', color: '#4444ff', count: 36 },
     TIAO: { name: '條', symbol: '条', color: '#44aa44', count: 36 },
     FENG: { name: '風', symbol: '風', color: '#aa44aa', count: 16 },
-    SANYUAN: { name: '元', symbol: '元', color: '#ffaa00', count: 12 }
+    SANYUAN: { name: '元', symbol: '元', color: '#ffaa00', count: 12 },
+    HUA: { name: '花', symbol: '花', color: '#ff69b4', count: 8 }  // 新增花牌
 };
 
 // ==================== 遊戲狀態 ====================
@@ -42,7 +43,7 @@ class GameState {
     
     initWall() {
         this.wall = [];
-        // 萬、筒、條各 36 張（1-9 各 4 張）
+        // 萬、筒、條各 36 張（1-9 各 4 張）= 108 張
         for (let suit of ['WAN', 'TONG', 'TIAO']) {
             for (let num = 1; num <= 9; num++) {
                 for (let i = 0; i < 4; i++) {
@@ -60,6 +61,12 @@ class GameState {
         for (let i = 0; i < 3; i++) {
             for (let j = 0; j < 4; j++) {
                 this.wall.push({ suit: 'SANYUAN', num: i + 1, id: `SANYUAN_${i+1}_${j}` });
+            }
+        }
+        // 花牌 8 張（梅蘭竹菊各 2 張）- 新增
+        for (let i = 0; i < 4; i++) {
+            for (let j = 0; j < 2; j++) {
+                this.wall.push({ suit: 'HUA', num: i + 1, id: `HUA_${i+1}_${j}` });
             }
         }
         this.shuffle();
@@ -278,38 +285,46 @@ class MahjongRenderer {
     createTileMesh(tile, position, rotation = 0) {
         const geometry = new THREE.BoxGeometry(CONFIG.TILE_WIDTH, CONFIG.TILE_HEIGHT, CONFIG.TILE_DEPTH);
         
-        // 牌面紋理 - 提高解析度讓手機看得清楚
+        // 牌面紋理 - 超高解析度讓手機看得清楚
         const canvas = document.createElement('canvas');
-        canvas.width = 256;  // 加倍解析度
-        canvas.height = 384;
+        canvas.width = 512;  // 再加倍解析度
+        canvas.height = 768;
         const ctx = canvas.getContext('2d');
         
-        // 背景 - 白色帶邊框
+        // 背景 - 白色帶圓角邊框
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, 256, 384);
+        ctx.fillRect(0, 0, 512, 768);
         
-        // 邊框
-        ctx.strokeStyle = '#333333';
-        ctx.lineWidth = 4;
-        ctx.strokeRect(2, 2, 252, 380);
+        // 邊框 - 更粗更明顯
+        ctx.strokeStyle = '#222222';
+        ctx.lineWidth = 8;
+        ctx.strokeRect(4, 4, 504, 760);
         
-        // 牌面內容 - 更大的字體
+        // 牌面內容 - 使用更好的中文字體
         ctx.fillStyle = TILE_TYPES[tile.suit].color;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         
+        // 設定中文字體（優先使用微軟正黑體）
+        ctx.font = 'bold 120px "Microsoft JhengHei", "PingFang TC", "SimHei", Arial';
+        
         if (tile.suit === 'WAN' || tile.suit === 'TONG' || tile.suit === 'TIAO') {
-            // 數字 - 更大更清晰
-            ctx.font = 'bold 96px Arial';
-            ctx.fillText(tile.num.toString(), 128, 120);
+            // 數字 - 超大超清晰
+            ctx.font = 'bold 160px "Microsoft JhengHei", "PingFang TC", "SimHei", Arial';
+            ctx.fillText(tile.num.toString(), 256, 200);
             
-            // 花色符號
-            ctx.font = 'bold 64px Arial';
-            ctx.fillText(TILE_TYPES[tile.suit].symbol, 128, 260);
+            // 花色符號 - 大且清晰
+            ctx.font = 'bold 100px "Microsoft JhengHei", "PingFang TC", "SimHei", Arial';
+            ctx.fillText(TILE_TYPES[tile.suit].symbol, 256, 500);
+        } else if (tile.suit === 'HUA') {
+            // 花牌 - 特殊設計
+            ctx.font = 'bold 140px "Microsoft JhengHei", "PingFang TC", "SimHei", Arial';
+            const huaSymbols = ['🌸', '🌺', '🎋', '🌼'];
+            ctx.fillText(huaSymbols[tile.num - 1] || '花', 256, 384);
         } else {
             // 風牌、三元牌 - 超大字體
-            ctx.font = 'bold 128px Arial';
-            ctx.fillText(TILE_TYPES[tile.suit].symbol, 128, 192);
+            ctx.font = 'bold 180px "Microsoft JhengHei", "PingFang TC", "SimHei", Arial';
+            ctx.fillText(TILE_TYPES[tile.suit].symbol, 256, 384);
         }
         
         const texture = new THREE.CanvasTexture(canvas);
