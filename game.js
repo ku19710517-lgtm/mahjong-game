@@ -183,7 +183,18 @@ class GameState {
     
     deal() {
         for (let i = 0; i < 4; i++) {
-            this.players[i] = this.wall.splice(0, CONFIG.HAND_SIZE);
+            this.players[i] = [];
+            // 發牌時處理花牌：花牌不佔手牌位置
+            for (let j = 0; j < CONFIG.HAND_SIZE; j++) {
+                let tile = this.wall.pop();
+                // 如果是花牌，跳过（不加入手牌），继续抽下一张
+                while (tile && tile.suit === 'HUA') {
+                    tile = this.wall.pop();
+                }
+                if (tile) {
+                    this.players[i].push(tile);
+                }
+            }
             this.sortHand(i);
         }
     }
@@ -583,8 +594,9 @@ class MahjongGame {
         while (tile && tile.suit === 'HUA') {
             flowerCount++;
             this.showMessage(`摸到花牌！(${flowerCount})`);
-            // 從手牌移除花牌，補充新牌
+            // 從手牌移除花牌（pop 移除最後一張，就是剛摸到的花牌）
             this.state.players[0].pop();
+            // 補充新牌
             tile = this.state.drawTile(0);
             if (!tile) {
                 this.endGame('流局');
@@ -592,6 +604,7 @@ class MahjongGame {
             }
         }
         
+        // 更新手牌顯示
         this.renderer.updateHand(0, this.state.players[0]);
         this.updateUI();
         
