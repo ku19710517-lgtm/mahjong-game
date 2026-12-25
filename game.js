@@ -212,8 +212,7 @@ class GameState {
     drawTile(playerIndex) {
         if (this.wall.length === 0) return null;
         const tile = this.wall.pop();
-        this.players[playerIndex].push(tile);  // 加入手牌
-        this.sortHand(playerIndex);  // 摸牌後整理手牌
+        this.players[playerIndex].push(tile);  // 加入手牌（不整理，讓玩家看到摸了什麼牌）
         return tile;
     }
     
