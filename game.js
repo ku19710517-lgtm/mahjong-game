@@ -213,6 +213,7 @@ class GameState {
         if (this.wall.length === 0) return null;
         const tile = this.wall.pop();
         this.players[playerIndex].push(tile);  // 加入手牌
+        this.sortHand(playerIndex);  // 摸牌後整理手牌
         return tile;
     }
     
@@ -263,7 +264,7 @@ class GameState {
     }
     
     checkWin(hand) {
-        // 簡化版胡牌檢查：4 面子 + 1 對子
+        // 胡牌檢查：4 面子 + 1 對子
         // 面子：順子（3 張連續）或刻子（3 張相同）
         if (hand.length % 3 !== 2) return false;
         
@@ -273,39 +274,76 @@ class GameState {
             counts[key] = (counts[key] || 0) + 1;
         });
         
-        // 檢查是否有對子
-        let hasPair = false;
-        for (let count of Object.values(counts)) {
-            if (count >= 2) {
-                hasPair = true;
-                break;
+        // 遞歸檢查：嘗試組成 4 面子 + 1 對子
+        return this.checkWinRecursive(counts, 0, false);
+    }
+    
+    checkWinRecursive(counts, melds, hasPair) {
+        // 已經組成 4 面子 + 1 對子 → 胡牌
+        if (melds === 4 && hasPair) {
+            // 檢查是否還有剩餘的牌
+            let totalTiles = 0;
+            for (let count of Object.values(counts)) {
+                totalTiles += count;
             }
+            return totalTiles === 0;
         }
-        if (!hasPair) return false;
         
-        // 簡化：只檢查刻子和對子，不檢查順子（太複雜）
-        // 實際遊戲應該用遞歸演算法
-        let melds = 0;
-        let pairFound = false;
+        // 已經超過 4 面子 → 失敗
+        if (melds > 4) return false;
         
+        // 找到第一種還有牌的牌
         for (let [key, count] of Object.entries(counts)) {
+            if (count === 0) continue;
+            
+            const [suit, num] = key.split('_');
+            const numNum = parseInt(num);
+            
+            // 嘗試組刻子（3 張相同）
             if (count >= 3) {
-                melds += Math.floor(count / 3);
-                const remainder = count % 3;
-                if (remainder === 2 && !pairFound) {
-                    pairFound = true;
-                } else if (remainder === 1) {
-                    return false; // 無法組成面子
+                counts[key] -= 3;
+                if (this.checkWinRecursive(counts, melds + 1, hasPair)) {
+                    counts[key] += 3;
+                    return true;
                 }
-            } else if (count === 2) {
-                if (pairFound) return false; // 多個對子
-                pairFound = true;
-            } else {
-                return false; // 單張無法組成面子
+                counts[key] += 3;
             }
+            
+            // 嘗試組順子（3 張連續，只限萬筒條）
+            if (suit !== 'FENG' && suit !== 'SANYUAN' && numNum <= 7) {
+                const key2 = `${suit}_${numNum + 1}`;
+                const key3 = `${suit}_${numNum + 2}`;
+                if ((counts[key2] || 0) >= 1 && (counts[key3] || 0) >= 1) {
+                    counts[key] -= 1;
+                    counts[key2] -= 1;
+                    counts[key3] -= 1;
+                    if (this.checkWinRecursive(counts, melds + 1, hasPair)) {
+                        counts[key] += 1;
+                        counts[key2] += 1;
+                        counts[key3] += 1;
+                        return true;
+                    }
+                    counts[key] += 1;
+                    counts[key2] += 1;
+                    counts[key3] += 1;
+                }
+            }
+            
+            // 嘗試組對子（2 張相同）
+            if (count >= 2 && !hasPair) {
+                counts[key] -= 2;
+                if (this.checkWinRecursive(counts, melds, true)) {
+                    counts[key] += 2;
+                    return true;
+                }
+                counts[key] += 2;
+            }
+            
+            // 這張牌無法組成面子 → 失敗
+            return false;
         }
         
-        return melds === 4 && pairFound;
+        return false;
     }
 }
 
