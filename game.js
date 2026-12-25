@@ -1,6 +1,109 @@
 // 卡通麻將遊戲 - Cartoon Mahjong
 // 16 張麻將，4 人，卡通風格，中等 AI
 
+// ==================== 聲音系統 ====================
+class SoundManager {
+    constructor() {
+        this.audioContext = null;
+        this.enabled = true;
+        this.init();
+    }
+    
+    init() {
+        // 初始化音頻上下文
+        try {
+            this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        } catch (e) {
+            console.warn('Web Audio API 不支持');
+            this.enabled = false;
+        }
+    }
+    
+    // 播放碰牌聲音
+    playPeng() {
+        if (!this.enabled || !this.audioContext) return;
+        
+        const oscillator = this.audioContext.createOscillator();
+        const gainNode = this.audioContext.createGain();
+        
+        oscillator.connect(gainNode);
+        gainNode.connect(this.audioContext.destination);
+        
+        oscillator.frequency.value = 800;
+        oscillator.type = 'sine';
+        
+        gainNode.gain.setValueAtTime(0.3, this.audioContext.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.2);
+        
+        oscillator.start(this.audioContext.currentTime);
+        oscillator.stop(this.audioContext.currentTime + 0.2);
+    }
+    
+    // 播放吃牌聲音
+    playChi() {
+        if (!this.enabled || !this.audioContext) return;
+        
+        const oscillator = this.audioContext.createOscillator();
+        const gainNode = this.audioContext.createGain();
+        
+        oscillator.connect(gainNode);
+        gainNode.connect(this.audioContext.destination);
+        
+        oscillator.frequency.value = 600;
+        oscillator.type = 'sine';
+        
+        gainNode.gain.setValueAtTime(0.2, this.audioContext.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.15);
+        
+        oscillator.start(this.audioContext.currentTime);
+        oscillator.stop(this.audioContext.currentTime + 0.15);
+    }
+    
+    // 播放打牌聲音
+    playDiscard() {
+        if (!this.enabled || !this.audioContext) return;
+        
+        const oscillator = this.audioContext.createOscillator();
+        const gainNode = this.audioContext.createGain();
+        
+        oscillator.connect(gainNode);
+        gainNode.connect(this.audioContext.destination);
+        
+        oscillator.frequency.value = 400;
+        oscillator.type = 'square';
+        
+        gainNode.gain.setValueAtTime(0.1, this.audioContext.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.1);
+        
+        oscillator.start(this.audioContext.currentTime);
+        oscillator.stop(this.audioContext.currentTime + 0.1);
+    }
+    
+    // 播放胡牌聲音
+    playHu() {
+        if (!this.enabled || !this.audioContext) return;
+        
+        // 播放和弦
+        const frequencies = [523.25, 659.25, 783.99]; // C, E, G
+        frequencies.forEach((freq, index) => {
+            const oscillator = this.audioContext.createOscillator();
+            const gainNode = this.audioContext.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(this.audioContext.destination);
+            
+            oscillator.frequency.value = freq;
+            oscillator.type = 'sine';
+            
+            gainNode.gain.setValueAtTime(0.2, this.audioContext.currentTime + index * 0.1);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + index * 0.1 + 0.5);
+            
+            oscillator.start(this.audioContext.currentTime + index * 0.1);
+            oscillator.stop(this.audioContext.currentTime + index * 0.1 + 0.5);
+        });
+    }
+}
+
 // ==================== 遊戲配置 ====================
 const CONFIG = {
     TILE_WIDTH: 40,   // 縮小牌寬度（從 60 改為 40）
@@ -18,9 +121,9 @@ const CONFIG = {
 
 // ==================== 麻將牌定義 ====================
 const TILE_TYPES = {
-    WAN: { name: '萬', symbol: '万', color: '#ff4444', count: 36 },
+    WAN: { name: '萬', symbol: '萬', color: '#ff4444', count: 36 },
     TONG: { name: '筒', symbol: '筒', color: '#4444ff', count: 36 },
-    TIAO: { name: '條', symbol: '条', color: '#44aa44', count: 36 },
+    TIAO: { name: '條', symbol: '條', color: '#44aa44', count: 36 },
     FENG: { name: '風', symbol: '風', color: '#aa44aa', count: 16 },
     SANYUAN: { name: '元', symbol: '元', color: '#ffaa00', count: 12 },
     HUA: { name: '花', symbol: '花', color: '#ff69b4', count: 8 }  // 新增花牌
@@ -392,6 +495,7 @@ class MahjongGame {
         this.state = new GameState();
         this.renderer = new MahjongRenderer();
         this.ai = [null, new MahjongAI(1), new MahjongAI(2), new MahjongAI(3)];
+        this.sound = new SoundManager();
         this.isPlayerTurn = false;
         
         this.init();
@@ -549,6 +653,9 @@ class MahjongGame {
                     // 更新副露顯示
                     this.updateMelds();
                     
+                    // 播放碰牌聲音
+                    this.sound.playPeng();
+                    
                     // 更新手牌顯示（如果是人類玩家）
                     if (nextPlayer === 0) {
                         this.renderer.updateHand(0, this.state.players[0]);
@@ -573,6 +680,9 @@ class MahjongGame {
         this.state.discardTile(0, tileIndex);
         this.renderer.updateHand(0, this.state.players[0]);
         this.updateUI();
+        
+        // 播放打牌聲音
+        this.sound.playDiscard();
         
         // 檢查其他玩家的claim
         const tile = this.state.lastDiscard;
@@ -600,6 +710,8 @@ class MahjongGame {
     
     playerPeng() {
         this.hideActions();
+        // 播放碰牌聲音
+        this.sound.playPeng();
         // 簡化處理：直接跳到下個回合
         this.state.currentPlayer = 0;
         this.startTurn();
@@ -607,6 +719,8 @@ class MahjongGame {
     
     playerHu() {
         this.hideActions();
+        // 播放胡牌聲音
+        this.sound.playHu();
         this.endGame('你胡牌了！🎉');
     }
     
