@@ -278,39 +278,51 @@ class MahjongRenderer {
     createTileMesh(tile, position, rotation = 0) {
         const geometry = new THREE.BoxGeometry(CONFIG.TILE_WIDTH, CONFIG.TILE_HEIGHT, CONFIG.TILE_DEPTH);
         
-        // 牌面紋理
+        // 牌面紋理 - 提高解析度讓手機看得清楚
         const canvas = document.createElement('canvas');
-        canvas.width = 128;
-        canvas.height = 192;
+        canvas.width = 256;  // 加倍解析度
+        canvas.height = 384;
         const ctx = canvas.getContext('2d');
         
-        // 背景
+        // 背景 - 白色帶邊框
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, 128, 192);
+        ctx.fillRect(0, 0, 256, 384);
         
-        // 牌面內容
+        // 邊框
+        ctx.strokeStyle = '#333333';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, 252, 380);
+        
+        // 牌面內容 - 更大的字體
         ctx.fillStyle = TILE_TYPES[tile.suit].color;
-        ctx.font = 'bold 48px Arial';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         
         if (tile.suit === 'WAN' || tile.suit === 'TONG' || tile.suit === 'TIAO') {
-            ctx.fillText(tile.num.toString(), 64, 60);
-            ctx.font = 'bold 32px Arial';
-            ctx.fillText(TILE_TYPES[tile.suit].symbol, 64, 120);
-        } else {
+            // 數字 - 更大更清晰
+            ctx.font = 'bold 96px Arial';
+            ctx.fillText(tile.num.toString(), 128, 120);
+            
+            // 花色符號
             ctx.font = 'bold 64px Arial';
-            ctx.fillText(TILE_TYPES[tile.suit].symbol, 64, 96);
+            ctx.fillText(TILE_TYPES[tile.suit].symbol, 128, 260);
+        } else {
+            // 風牌、三元牌 - 超大字體
+            ctx.font = 'bold 128px Arial';
+            ctx.fillText(TILE_TYPES[tile.suit].symbol, 128, 192);
         }
         
         const texture = new THREE.CanvasTexture(canvas);
+        texture.needsUpdate = true;
+        
+        // 使用 MeshBasicMaterial 確保在所有裝置上都看得見（不受光照影響）
         const materials = [
-            new THREE.MeshLambertMaterial({ color: CONFIG.COLORS.tile }), // right
-            new THREE.MeshLambertMaterial({ color: CONFIG.COLORS.tile }), // left
-            new THREE.MeshLambertMaterial({ color: CONFIG.COLORS.tile }), // top
-            new THREE.MeshLambertMaterial({ color: CONFIG.COLORS.tileBack }), // bottom
-            new THREE.MeshLambertMaterial({ map: texture }), // front
-            new THREE.MeshLambertMaterial({ color: CONFIG.COLORS.tile })  // back
+            new THREE.MeshBasicMaterial({ color: CONFIG.COLORS.tile }), // right
+            new THREE.MeshBasicMaterial({ color: CONFIG.COLORS.tile }), // left
+            new THREE.MeshBasicMaterial({ color: CONFIG.COLORS.tile }), // top
+            new THREE.MeshBasicMaterial({ color: CONFIG.COLORS.tileBack }), // bottom
+            new THREE.MeshBasicMaterial({ map: texture }), // front - 牌面
+            new THREE.MeshBasicMaterial({ color: CONFIG.COLORS.tile })  // back
         ];
         
         const mesh = new THREE.Mesh(geometry, materials);
