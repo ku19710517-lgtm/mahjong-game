@@ -257,15 +257,15 @@ class MahjongRenderer {
         this.renderer.setSize(window.innerWidth, window.innerHeight);
         this.renderer.setClearColor(0x87ceeb); // 天空藍
         
-        // 相機位置（俯視角度）
-        this.camera.position.set(0, 8, 6);
-        this.camera.lookAt(0, 0, 0);
+        // 相機位置（更靠近牌，俯視角度）
+        this.camera.position.set(0, 6, 4);  // 降低高度，拉近距離
+        this.camera.lookAt(0, 0, 2);  // 看向牌的位置
         
         // 燈光
-        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
         this.scene.add(ambientLight);
         
-        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.9);
         directionalLight.position.set(5, 10, 5);
         this.scene.add(directionalLight);
         
@@ -358,12 +358,14 @@ class MahjongRenderer {
             return true;
         });
         
-        // 添加新的牌
-        const startX = -(hand.length * (CONFIG.TILE_WIDTH + 0.1)) / 2;
+        // 添加新的牌 - 更大的牌和更好的位置
+        const tileSpacing = CONFIG.TILE_WIDTH + 0.15;  // 增加間距
+        const startX = -(hand.length * tileSpacing) / 2;
         hand.forEach((tile, index) => {
-            const x = startX + index * (CONFIG.TILE_WIDTH + 0.1);
-            const z = 4; // 玩家在前方
-            const mesh = this.createTileMesh(tile, new THREE.Vector3(x, 0.6, z));
+            const x = startX + index * tileSpacing;
+            const z = 2.5;  // 拉近到相機前
+            const y = 0.8;  // 稍微抬高
+            const mesh = this.createTileMesh(tile, new THREE.Vector3(x, y, z));
             mesh.userData.playerIndex = playerIndex;
             mesh.userData.tileIndex = index;
             this.scene.add(mesh);
