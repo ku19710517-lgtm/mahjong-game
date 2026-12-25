@@ -563,6 +563,7 @@ class MahjongGame {
             player === 0 ? '你的回合' : `玩家 ${player + 1} 的回合`;
         
         if (this.isPlayerTurn) {
+            // 玩家回合：摸牌（開局或正常回合）
             this.playerDraw();
         } else {
             setTimeout(() => this.aiTurn(), CONFIG.AI_THINK_TIME);
@@ -583,6 +584,7 @@ class MahjongGame {
         if (this.state.checkWin(this.state.players[0])) {
             this.showActions(['hu', 'pass']);
         }
+        // 玩家現在有 17 張牌，等待點擊出牌
     }
     
     aiTurn() {
@@ -684,7 +686,8 @@ class MahjongGame {
         // 播放打牌聲音
         this.sound.playDiscard();
         
-        // 檢查其他玩家的claim
+        // 結束玩家回合，檢查其他玩家的 claim
+        this.isPlayerTurn = false;
         const tile = this.state.lastDiscard;
         this.checkClaims(tile, 0);
     }
@@ -712,9 +715,35 @@ class MahjongGame {
         this.hideActions();
         // 播放碰牌聲音
         this.sound.playPeng();
-        // 簡化處理：直接跳到下個回合
+        
+        // 從手牌移除 2 張相同的牌，記錄副露
+        const tile = this.state.lastDiscard;
+        const hand = this.state.players[0];
+        const tileIndices = [];
+        for (let i = 0; i < hand.length; i++) {
+            if (hand[i].suit === tile.suit && hand[i].num === tile.num) {
+                tileIndices.push(i);
+                if (tileIndices.length >= 2) break;
+            }
+        }
+        
+        if (tileIndices.length >= 2) {
+            // 從後往前移除，避免索引錯亂
+            const removedTiles = [];
+            for (let i = tileIndices.length - 1; i >= 0; i--) {
+                removedTiles.unshift(hand.splice(tileIndices[i], 1)[0]);
+            }
+            this.state.melds[0].push({ type: 'peng', tiles: [...removedTiles, tile] });
+            this.updateMelds();
+        }
+        
+        this.renderer.updateHand(0, this.state.players[0]);
+        this.updateUI();
+        
+        // 碰牌後不摸牌，直接打牌（玩家點擊出牌）
+        this.isPlayerTurn = true;
         this.state.currentPlayer = 0;
-        this.startTurn();
+        document.getElementById('turnText').textContent = '你的回合';
     }
     
     playerHu() {
