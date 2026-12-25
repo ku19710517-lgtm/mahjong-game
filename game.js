@@ -185,15 +185,15 @@ class GameState {
         for (let i = 0; i < 4; i++) {
             this.players[i] = [];
             // 發牌時處理花牌：花牌不佔手牌位置
-            for (let j = 0; j < CONFIG.HAND_SIZE; j++) {
+            let dealt = 0;
+            while (dealt < CONFIG.HAND_SIZE && this.wall.length > 0) {
                 let tile = this.wall.pop();
-                // 如果是花牌，跳过（不加入手牌），继续抽下一张
-                while (tile && tile.suit === 'HUA') {
-                    tile = this.wall.pop();
+                // 如果是花牌，跳過（不加入手牌），繼續抽下一張
+                if (tile.suit === 'HUA') {
+                    continue;  // 跳過花牌，不計入發牌數量
                 }
-                if (tile) {
-                    this.players[i].push(tile);
-                }
+                this.players[i].push(tile);
+                dealt++;
             }
             this.sortHand(i);
         }
