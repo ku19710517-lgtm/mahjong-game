@@ -781,6 +781,10 @@ class MahjongGame {
         
         // 打出牌
         this.state.discardTile(0, tileIndex);
+        
+        // 打牌後整理手牌
+        this.state.sortHand(0);
+        
         this.renderer.updateHand(0, this.state.players[0]);
         this.updateUI();
         
