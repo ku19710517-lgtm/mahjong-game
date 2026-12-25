@@ -595,6 +595,22 @@ class MahjongGame {
         this.renderer.updateHand(0, this.state.players[0]);
         this.updateUI();
         
+        // 檢查是否可以槓（自己回合摸到第 4 張）
+        const hand = this.state.players[0];
+        const counts = {};
+        hand.forEach(t => {
+            const key = `${t.suit}_${t.num}`;
+            counts[key] = (counts[key] || 0) + 1;
+        });
+        
+        for (let [key, count] of Object.entries(counts)) {
+            if (count === 4) {
+                // 有 4 張相同的牌，可以槓
+                this.showActions(['kang', 'pass']);
+                return;
+            }
+        }
+        
         // 檢查是否胡牌
         if (this.state.checkWin(this.state.players[0])) {
             this.showActions(['hu', 'pass']);
@@ -644,16 +660,22 @@ class MahjongGame {
     }
     
     checkClaims(tile, discardPlayer) {
-        // 簡化：只檢查下一家是否可以碰或胡
+        // 簡化：只檢查下一家是否可以碰、槓或胡
         const nextPlayer = (discardPlayer + 1) % 4;
         
         if (nextPlayer === 0) {
             // 檢查人類玩家
             const canPeng = this.state.canPeng(0, tile);
+            const canKang = this.state.canKang(0, tile);
             const canHu = this.state.canHu(0, tile);
             
-            if (canPeng || canHu) {
-                this.showActions([canPeng ? 'peng' : null, canHu ? 'hu' : null, 'pass'].filter(Boolean));
+            if (canPeng || canKang || canHu) {
+                const actions = [];
+                if (canPeng) actions.push('peng');
+                if (canKang) actions.push('kang');
+                if (canHu) actions.push('hu');
+                actions.push('pass');
+                this.showActions(actions);
                 return;
             }
         } else {
@@ -732,6 +754,7 @@ class MahjongGame {
         
         // 綁定事件
         document.getElementById('btnPeng').onclick = () => this.playerPeng();
+        document.getElementById('btnKang').onclick = () => this.playerKang();
         document.getElementById('btnHu').onclick = () => this.playerHu();
         document.getElementById('btnPass').onclick = () => this.playerPass();
     }
@@ -786,6 +809,41 @@ class MahjongGame {
         this.hideActions();
         this.state.currentPlayer = (this.state.lastDiscardPlayer + 1) % 4;
         this.startTurn();
+    }
+    
+    playerKang() {
+        this.hideActions();
+        // 播放槓牌聲音（使用碰牌聲音）
+        this.sound.playPeng();
+        
+        // 從手牌移除 4 張相同的牌，記錄副露
+        const hand = this.state.players[0];
+        const counts = {};
+        hand.forEach((t, idx) => {
+            const key = `${t.suit}_${t.num}`;
+            if (!counts[key]) counts[key] = [];
+            counts[key].push(idx);
+        });
+        
+        // 找到 4 張相同的牌
+        for (let [key, indices] of Object.entries(counts)) {
+            if (indices.length === 4) {
+                // 從後往前移除，避免索引錯亂
+                const removedTiles = [];
+                for (let i = indices.length - 1; i >= 0; i--) {
+                    removedTiles.unshift(hand.splice(indices[i], 1)[0]);
+                }
+                this.state.melds[0].push({ type: 'kang', tiles: removedTiles });
+                this.updateMelds();
+                break;
+            }
+        }
+        
+        this.renderer.updateHand(0, this.state.players[0]);
+        this.updateUI();
+        
+        // 槓牌後補充一張牌（從牌堆尾補牌）
+        this.playerDraw();
     }
     
     updateUI() {
