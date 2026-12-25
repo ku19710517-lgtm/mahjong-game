@@ -28,20 +28,74 @@
         .panel {
             position: absolute;
             background: rgba(255, 255, 255, 0.95);
-            border-radius: 20px;
-            padding: 15px;
-            box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+            border-radius: 15px;
+            padding: 10px 15px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
             pointer-events: auto;
         }
         #info {
-            top: 20px;
-            left: 20px;
-            font-size: 18px;
+            top: 10px;
+            left: 10px;
+            font-size: 16px;
             font-weight: bold;
             color: #333;
         }
+        #turnIndicator {
+            top: 10px;
+            right: 10px;
+            font-size: 16px;
+            color: #666;
+        }
+        
+        /* 玩家副露區域 - 橫向排列 */
+        #playerMelds {
+            position: absolute;
+            bottom: 10px;
+            left: 0;
+            width: 100%;
+            display: flex;
+            justify-content: space-around;
+            padding: 0 10px;
+            pointer-events: none;
+        }
+        
+        .playerMeldArea {
+            background: rgba(255, 255, 255, 0.9);
+            border-radius: 10px;
+            padding: 8px;
+            min-width: 100px;
+            text-align: center;
+        }
+        
+        .playerMeldArea h4 {
+            font-size: 12px;
+            color: #667eea;
+            margin-bottom: 5px;
+        }
+        
+        .melds {
+            display: flex;
+            gap: 3px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        
+        .meld {
+            background: #fff;
+            border: 2px solid #667eea;
+            border-radius: 5px;
+            padding: 3px 6px;
+            font-size: 11px;
+            font-weight: bold;
+            color: #333;
+        }
+        
+        .meld.chi { border-color: #4CAF50; background: #e8f5e9; }
+        .meld.peng { border-color: #2196F3; background: #e3f2fd; }
+        .meld.kang { border-color: #FF9800; background: #fff3e0; }
+        
         #actions {
-            bottom: 120px;
+            bottom: 140px;
             left: 50%;
             transform: translateX(-50%);
             display: flex;
@@ -93,11 +147,36 @@
             z-index: 100;
         }
         
-        #turnIndicator {
-            top: 20px;
-            right: 20px;
-            font-size: 16px;
-            color: #666;
+        /* 橫屏提示 */
+        #rotateHint {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.9);
+            color: white;
+            display: none;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            z-index: 1000;
+            font-size: 24px;
+        }
+        
+        #rotateHint.show {
+            display: flex;
+        }
+        
+        #rotateHint .icon {
+            font-size: 60px;
+            margin-bottom: 20px;
+            animation: rotate 2s infinite;
+        }
+        
+        @keyframes rotate {
+            0%, 100% { transform: rotate(0deg); }
+            50% { transform: rotate(90deg); }
         }
         
         .hidden { display: none !important; }
@@ -113,6 +192,27 @@
         <div id="turnIndicator" class="panel">
             <span id="turnText">載入中...</span>
         </div>
+        
+        <!-- 玩家副露區域 -->
+        <div id="playerMelds">
+            <div class="playerMeldArea">
+                <h4>東家 (你)</h4>
+                <div class="melds" id="melds0"></div>
+            </div>
+            <div class="playerMeldArea">
+                <h4>南家</h4>
+                <div class="melds" id="melds1"></div>
+            </div>
+            <div class="playerMeldArea">
+                <h4>西家</h4>
+                <div class="melds" id="melds2"></div>
+            </div>
+            <div class="playerMeldArea">
+                <h4>北家</h4>
+                <div class="melds" id="melds3"></div>
+            </div>
+        </div>
+        
         <div id="actions" class="panel hidden">
             <button class="btn chi" id="btnChi" disabled>吃</button>
             <button class="btn peng" id="btnPeng" disabled>碰</button>
@@ -121,6 +221,12 @@
             <button class="btn pass" id="btnPass">過</button>
         </div>
         <div id="message" class="panel"></div>
+    </div>
+    
+    <!-- 橫屏提示 -->
+    <div id="rotateHint">
+        <div class="icon">📱</div>
+        <div>請橫向使用手機</div>
     </div>
     
     <script src="game.js"></script>

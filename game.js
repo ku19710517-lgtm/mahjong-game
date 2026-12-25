@@ -391,6 +391,8 @@ class MahjongGame {
         this.isPlayerTurn = false;
         
         this.init();
+        this.checkOrientation();
+        window.addEventListener('resize', () => this.checkOrientation());
     }
     
     init() {
@@ -399,10 +401,50 @@ class MahjongGame {
         this.state.currentPlayer = 0;
         
         this.updateUI();
+        this.updateMelds();
         this.renderer.updateHand(0, this.state.players[0]);
         
         this.startTurn();
         this.animate();
+    }
+    
+    // 橫屏檢測
+    checkOrientation() {
+        const isLandscape = window.innerWidth > window.innerHeight;
+        const rotateHint = document.getElementById('rotateHint');
+        
+        if (!isLandscape) {
+            rotateHint.classList.add('show');
+        } else {
+            rotateHint.classList.remove('show');
+        }
+    }
+    
+    // 更新副露顯示
+    updateMelds() {
+        for (let i = 0; i < 4; i++) {
+            const meldsDiv = document.getElementById(`melds${i}`);
+            meldsDiv.innerHTML = '';
+            
+            const melds = this.state.melds[i];
+            melds.forEach(meld => {
+                const meldEl = document.createElement('div');
+                meldEl.className = `meld ${meld.type}`;
+                
+                // 顯示副露內容
+                let text = '';
+                if (meld.type === 'chi') {
+                    text = meld.tiles.map(t => `${t.num}${TILE_TYPES[t.suit].symbol}`).join('-');
+                } else if (meld.type === 'peng') {
+                    text = `${meld.tiles[0].num}${TILE_TYPES[meld.tiles[0].suit].symbol}×3`;
+                } else if (meld.type === 'kang') {
+                    text = `${meld.tiles[0].num}${TILE_TYPES[meld.tiles[0].suit].symbol}×4`;
+                }
+                
+                meldEl.textContent = text;
+                meldsDiv.appendChild(meldEl);
+            });
+        }
     }
     
     startTurn() {
@@ -479,9 +521,35 @@ class MahjongGame {
             // AI 玩家
             const ai = this.ai[nextPlayer];
             if (ai.shouldPeng(tile, this.state) && this.state.canPeng(nextPlayer, tile)) {
-                // AI 碰牌（簡化處理）
+                // AI 碰牌 - 記錄副露
                 setTimeout(() => {
-                    this.state.discardTile(nextPlayer, 0); // 簡化
+                    // 從手牌中移除 2 張相同的牌
+                    const hand = this.state.players[nextPlayer];
+                    const tileIndices = [];
+                    for (let i = 0; i < hand.length; i++) {
+                        if (hand[i].suit === tile.suit && hand[i].num === tile.num) {
+                            tileIndices.push(i);
+                            if (tileIndices.length >= 2) break;
+                        }
+                    }
+                    
+                    // 移除並記錄副露
+                    const removedTiles = tileIndices.map(idx => hand.splice(idx, 1)[0]);
+                    removedTiles.push(tile); // 加入打出的牌
+                    
+                    this.state.melds[nextPlayer].push({
+                        type: 'peng',
+                        tiles: removedTiles
+                    });
+                    
+                    // 更新副露顯示
+                    this.updateMelds();
+                    
+                    // 更新手牌顯示（如果是人類玩家）
+                    if (nextPlayer === 0) {
+                        this.renderer.updateHand(0, this.state.players[0]);
+                    }
+                    
                     this.state.currentPlayer = nextPlayer;
                     this.startTurn();
                 }, 500);
