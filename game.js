@@ -597,6 +597,7 @@ class GameState {
                 }
             }
         }
+        // 逐一驗證每種牌加進去後能不能胡（checkWin 內部會排序，不受手牌順序影響）
         
         // 檢查風牌
         for (let num = 1; num <= 4; num++) {
@@ -1057,6 +1058,33 @@ class MahjongRenderer {
     }
 }
 
+// ==================== 台數表 ====================
+// 台灣 16 張麻將的台種（依《十六張麻將》規則整理）
+// base  = 底台（1 台）
+// 莊家 = 做莊 +1
+// 門前清 = 沒有任何副露（吃碰槓都沒有）
+// 自摸 = 自己摸到 winning tile
+// 花牌 = 每張花 +1
+const TAI_TYPES = {
+    base:      { name: '底台',       tai: 1 },
+    dealer:    { name: '莊家',       tai: 1 },
+    zimo:      { name: '自摸',       tai: 1 },
+    menqing:   { name: '門前清',     tai: 3 },
+    menfeng:   { name: '門風清',     tai: 3 },
+    daisangen: { name: '大三元',     tai: 8 },
+    siXi:      { name: '四喜',       tai: 8 },
+    sianlin:   { name: '三連莊',     tai: 8 },
+    lian2:     { name: '流局連莊',   tai: 2 },
+    lian1:     { name: '連莊',       tai: 1 },
+    tianhu:    { name: '天胡',       tai: 16 },
+    dihu:      { name: '地胡',       tai: 16 },
+    flowers:   { name: '花牌',       tai: 1 },
+    peng:      { name: '碰',         tai: 0 },   // 明碰不計台（但影響門前清）
+    chi:       { name: '吃',         tai: 0 },
+    kang:      { name: '槓',         tai: 2 },
+    piao:      { name: '放炮',       tai: 0 },   // 放炮不輸台（簡易版）
+};
+
 // ==================== 遊戲主類別 ====================
 class MahjongGame {
     constructor() {
@@ -1067,6 +1095,9 @@ class MahjongGame {
         this.dialogue = new DialogueBox();
         this.isPlayerTurn = false;
         this.scores = [0, 0, 0, 0];     // 四家的台數
+        this.taiDetails = [{}, {}, {}, {}];  // 每家的台種明細
+        this.dealer = 0;               // 莊家（固定 0 = 玩家自己是莊）
+        this.dealerRound = 0;          // 連莊次數（莊家連莊時遞增）
         this.gameOver = false;
         
         this.init();
@@ -1095,6 +1126,61 @@ class MahjongGame {
         }
     }
     
+    /**
+     * 記錄一個台種到某家的台數明細，並累加台數。
+     * @param {number} playerIndex 玩家
+     * @param {string} type        台種代號（TAI_TYPES 的 key）
+     */
+    addTai(playerIndex, type) {
+        const def = TAI_TYPES[type];
+        if (!def) return;
+        if (!this.taiDetails[playerIndex]) this.taiDetails[playerIndex] = {};
+        if (!this.taiDetails[playerIndex][type]) {
+            this.taiDetails[playerIndex][type] = { count: 0, tai: def.tai };
+        }
+        this.taiDetails[playerIndex][type].count++;
+        this.scores[playerIndex] += def.tai;
+    }
+
+    /** 台數明細轉文字（結算面板用） */
+    taiText(playerIndex) {
+        const detail = this.taiDetails[playerIndex] || {};
+        const parts = [];
+        for (const [key, info] of Object.entries(detail)) {
+            const def = TAI_TYPES[key];
+            if (!def) continue;
+            // 0 台的台種（吃/碰/放炮）不顯示，只在有實際台數時列出
+            if (!def.tai) continue;
+            parts.push(def.name + (info.count > 1 ? `×${info.count}` : '') + ` ${info.tai}台`);
+        }
+        return parts.length ? parts.join('、') : '無台';
+    }
+
+    /**
+     * 胡牌結算：補上底台、莊家、門前清/門風清、自摸等台種。
+     * @param {number} winner    胡牌者
+     * @param {boolean} isZimo   是否自摸
+     */
+    settleWin(winner, isZimo) {
+        this.addTai(winner, 'base');          // 底台 1 台
+        if (winner === this.dealer) this.addTai(winner, 'dealer');  // 莊家 1 台
+        // 門前清：完全沒有副露
+        const melds = this.state.melds[winner].length;
+        if (melds === 0) {
+            this.addTai(winner, 'menqing');    // 門前清 3 台
+        } else if (melds === 1 && this.state.melds[winner][0].type === 'peng') {
+            this.addTai(winner, 'menfeng');    // 門風清 3 台（只有 1 個碰）
+        }
+        if (isZimo) this.addTai(winner, 'zimo');   // 自摸 1 台
+        // 連莊：莊家胡牌 → 下局還是莊家
+        // 三連莊 8 台：莊家連續 3 局做莊且都胡，才成立
+        if (winner === this.dealer) {
+            this.dealerRound++;
+            this.addTai(winner, 'lian1');                                 // 連莊 1 台
+            if (this.dealerRound >= 3) this.addTai(winner, 'sianlin');    // 三連莊 8 台
+        }
+    }
+
     /** 抽一句台詞並說出來 */
     speak(who, kind, playerIndex = 0) {
         const isYou = (playerIndex === 0);
@@ -1200,7 +1286,7 @@ class MahjongGame {
         if (flowerCount > 0) {
             this.showMessage(`摸到 ${flowerCount} 張花牌！`);
             this.speakSpecial('flower');
-            this.scores[0] += flowerCount;   // 花牌加台
+            this.addTai(0, 'flowers');        // 每張花牌 +1 台
         }
 
         // 更新手牌顯示
@@ -1251,7 +1337,7 @@ class MahjongGame {
         if (flowerCount > 0) {
             this.showMessage(`玩家 ${player + 1} 摸到 ${flowerCount} 張花牌！`);
             this.speak('ai', 'draw', player);
-            this.scores[player] += flowerCount;
+            this.addTai(player, 'flowers');   // 每張花牌 +1 台
         }
         
         // AI 檢查胡牌（自摸；要帶副露數，否則副露後永遠胡不了）
@@ -1259,6 +1345,7 @@ class MahjongGame {
             this.showMessage(`玩家 ${player + 1} 胡牌！`);
             this.speak('ai', 'hu', player);
             this.sound.playHu();
+            this.settleWin(player, true);           // 自摸
             setTimeout(() => this.endGame(`玩家 ${player + 1} 獲勝`, player), 2000);
             return;
         }
@@ -1286,10 +1373,10 @@ class MahjongGame {
                 this.sound.playKang();
                 this.showMessage(`玩家 ${player + 1} 暗槓！`);
                 this.speakSpecial('kong');
-                this.scores[player] += 2;
+                this.addTai(player, 'kang');
                 const rep = this.state.drawReplacement(player);
                 if (rep && this.state.lastFlowerCount) {
-                    this.scores[player] += this.state.lastFlowerCount;
+                    this.addTai(player, 'flowers');
                 }
                 // 暗槓後要打牌
                 setTimeout(() => {
@@ -1330,7 +1417,8 @@ class MahjongGame {
         this.claimContext = null;
 
         // 下家 → 對家 → 上家（依序 = 碰的優先序）
-        const order = [1, 2, 3].map(i => (discardPlayer + i) % 4);
+        // ⚠️ 必須排除真人玩家 0，否則真人會被重複加入索賠佇列
+        const order = [1, 2, 3].map(i => (discardPlayer + i) % 4).filter(p => p !== 0);
         const upper = (discardPlayer + 1) % 4;   // 只有上家可以吃
 
         // 收集所有索賠（真人 + AI），依 tier 排序
@@ -1350,11 +1438,11 @@ class MahjongGame {
             else if (this.state.canPeng(p, tile)) add(p, 'peng', 2);
         }
         // tier 3：吃（只有上家）
-        if (upper === 0 && this.state.canChi(0, tile)) add(0, 'chi', 3);
+        // ⚠️ upper 可能是真人 0 → 只加入一次，否則會重複
         if (this.state.canChi(upper, tile)) add(upper, 'chi', 3);
 
         // 排序：tier 小優先；同 tier 依 order（真人在前）
-        const rank = (p) => (p === 0 ? -1 : order.indexOf(p));
+        const rank = (p) => (p === 0 ? -1 : (order.indexOf(p) === -1 ? 99 : order.indexOf(p)));
         all.sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : rank(a.player) - rank(b.player)));
 
         this.claimLog = all.map(c => `${c.player}:${c.type}:t${c.tier}`);
@@ -1422,6 +1510,7 @@ class MahjongGame {
             this.showMessage(`玩家 ${claim.player + 1} 胡牌！`);
             this.speak('ai', 'hu', claim.player);
             this.sound.playHu();
+            this.settleWin(claim.player, false);   // 吃別人打出的牌
             this.endGame(`玩家 ${claim.player + 1} 獲勝`, claim.player);
             return;
         }
@@ -1483,7 +1572,7 @@ class MahjongGame {
         // 播放碰牌聲音
         this.sound.playPeng();
         this.speak('you', 'peng', 0);
-        this.scores[0] += 1;              // 碰加台
+        this.addTai(0, 'peng');           // 碰不計台，但會破壞門前清
         
         // 從手牌移除 2 張相同的牌，記錄副露
         const tile = this.state.lastDiscard;
@@ -1528,7 +1617,7 @@ class MahjongGame {
         // 播放胡牌聲音
         this.sound.playHu();
         this.speak('you', 'hu', 0);
-        this.scores[0] += 2;              // 胡牌加台
+        this.settleWin(0, !fromDiscard);  // 吃別人的牌 = 榮牌（非自摸）
         this.endGame('你胡牌了！🎉', 0);
     }
     
@@ -1559,7 +1648,7 @@ class MahjongGame {
         // 播放槓牌聲音
         this.sound.playKang();
         this.speakSpecial('kong');
-        this.scores[0] += 2;              // 槓加台
+        this.addTai(0, 'kang');           // 槓 +2 台
 
         const hand = this.state.players[0];
         const isOpenKong = wasClaim && claimTile &&
@@ -1604,7 +1693,7 @@ class MahjongGame {
         const rep = this.state.drawReplacement(0);
         if (rep) {
             if (this.state.lastFlowerCount) {
-                this.scores[0] += this.state.lastFlowerCount;
+                this.addTai(0, 'flowers');
                 this.showMessage(`補到 ${this.state.lastFlowerCount} 張花牌！`);
             }
         } else {
@@ -1630,7 +1719,7 @@ class MahjongGame {
         this.claimQueue = [];          // 真人接了 → 其他人的索賠作廢
         this.sound.playChi();
         this.speak('you', 'chi', 0);
-        this.scores[0] += 1;              // 吃加台
+        this.addTai(0, 'chi');            // 吃不計台，但會破壞門前清
         
         const tile = this.state.lastDiscard;
         const options = this.state.getChiOptions(0, tile);
@@ -1694,7 +1783,7 @@ class MahjongGame {
         this.sound.playChi();
         this.showMessage(`玩家 ${playerIndex + 1} 吃牌！`);
         this.speak('ai', 'chi', playerIndex);
-        this.scores[playerIndex] += 1;
+        this.addTai(playerIndex, 'chi');
         
         // AI 吃牌後需要打牌
         setTimeout(() => {
@@ -1727,12 +1816,12 @@ class MahjongGame {
         this.sound.playKang();
         this.showMessage(`玩家 ${playerIndex + 1} 槓牌！`);
         this.speak('ai', 'peng', playerIndex);
-        this.scores[playerIndex] += 2;
+        this.addTai(playerIndex, 'kang');
 
         // 槓後補牌
         const rep = this.state.drawReplacement(playerIndex);
         if (rep && this.state.lastFlowerCount) {
-            this.scores[playerIndex] += this.state.lastFlowerCount;
+            this.addTai(playerIndex, 'flowers');
         }
 
         // 槓完換自己打牌
@@ -1775,7 +1864,7 @@ class MahjongGame {
             this.sound.playPeng();
             this.showMessage(`玩家 ${playerIndex + 1} 碰牌！`);
             this.speak('ai', 'peng', playerIndex);
-            this.scores[playerIndex] += 1;
+            this.addTai(playerIndex, 'peng');
             
             // AI 碰牌後需要打牌
             setTimeout(() => {
@@ -1896,7 +1985,12 @@ class MahjongGame {
         // 贏家 / 輸家的台詞
         if (winner === 0) this.speak('you', 'win', 0);
         else if (winner > 0) this.speak('ai', 'win', winner);
-        else this.speakSpecial('exhaustive');
+        else {
+            // 流局：台灣規則莊家連莊
+            this.speakSpecial('exhaustive');
+            if (this.dealer === 0) this.dealerRound++;
+            this.addTai(this.dealer, 'lian2');   // 流局連莊 2 台
+        }
         if (winner === 0) this.sound.playHu();
         else if (winner > 0) this.sound.playHu();
         else this.sound.playLose();
@@ -1912,8 +2006,10 @@ class MahjongGame {
                           : (winner > 0 ? `玩家 ${winner + 1} 贏了這局` : '本局和局');
             let html = '';
             const names = ['你', '南家', '西家', '北家'];
-            this.scores.forEach((s, i) => {
-                html += `<div>${names[i]}：${s} 台${i === winner ? ' 🏆' : ''}</div>`;
+            this.scores.forEach((sc, i) => {
+                const detail = this.taiText(i);
+                html += `<div>${names[i]}：${sc} 台${i === winner ? ' 🏆' : ''}` +
+                        `<div class="tai-detail">${detail}</div></div>`;
             });
             scores.innerHTML = html;
             panel.classList.add('show');
@@ -1927,6 +2023,8 @@ class MahjongGame {
         this.hideActions();
         this.gameOver = false;
         this.scores = [0, 0, 0, 0];
+        this.taiDetails = [{}, {}, {}, {}];
+        this.dealerRound = 0;
         this.state = new GameState();
         this.state.initWall();
         this.state.deal();
