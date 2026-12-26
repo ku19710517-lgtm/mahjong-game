@@ -50,27 +50,33 @@
         /* 玩家副露區域 - 橫向排列 */
         #playerMelds {
             position: absolute;
-            bottom: 10px;
+            /* 放在手牌上方（手牌在畫面底部 120px 處），不要被手牌蓋住 */
+            bottom: 190px;
             left: 0;
             width: 100%;
             display: flex;
-            justify-content: space-around;
-            padding: 0 10px;
+            justify-content: center;
+            align-items: flex-end;
+            gap: 8px;
+            padding: 0 8px;
             pointer-events: none;
+            z-index: 20;
+            flex-wrap: wrap;
         }
         
         .playerMeldArea {
-            background: rgba(255, 255, 255, 0.9);
-            border-radius: 10px;
-            padding: 8px;
-            min-width: 100px;
+            background: rgba(255, 255, 255, 0.92);
+            border-radius: 8px;
+            padding: 4px 6px;
+            min-width: 0;
+            max-width: 24%;
             text-align: center;
         }
         
         .playerMeldArea h4 {
-            font-size: 12px;
+            font-size: 10px;
             color: #667eea;
-            margin-bottom: 5px;
+            margin-bottom: 3px;
         }
         
         .melds {
@@ -83,11 +89,12 @@
         .meld {
             background: #fff;
             border: 2px solid #667eea;
-            border-radius: 5px;
-            padding: 3px 6px;
-            font-size: 11px;
+            border-radius: 4px;
+            padding: 2px 4px;
+            font-size: 10px;
             font-weight: bold;
             color: #333;
+            white-space: nowrap;
         }
         
         .meld.chi { border-color: #4CAF50; background: #e8f5e9; }
@@ -251,6 +258,103 @@
             font-weight: bold;
             color: #333;
         }
+
+        /* ============ 搞笑對話氣泡 ============ */
+        #dialogue {
+            position: absolute;
+            /* 放在副露區上方，不要互相蓋住 */
+            bottom: 250px;
+            left: 50%;
+            transform: translateX(-50%) translateY(12px);
+            max-width: min(560px, 90vw);
+            background: rgba(255,255,255,0.96);
+            border-radius: 16px;
+            padding: 10px 16px 12px;
+            box-shadow: 0 6px 22px rgba(0,0,0,0.28);
+            border: 3px solid #667eea;
+            opacity: 0;
+            transition: opacity .22s ease, transform .22s ease;
+            pointer-events: none;
+            z-index: 60;
+        }
+        #dialogue {
+            min-width: 220px;
+            text-align: center;
+        }
+        #dialogue.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+        #dialogue.you { border-color: #ff6b6b; }
+        #dialogue.ai { border-color: #4facfe; }
+        #dialogue.special { border-color: #ffd23f; background: rgba(255,250,230,0.97); }
+        .dlg-name {
+            font-size: 13px;
+            font-weight: bold;
+            margin-bottom: 3px;
+        }
+        .dlg-name.you { color: #ff6b6b; }
+        .dlg-name.ai { color: #2196F3; }
+        .dlg-name.special { color: #e6a700; }
+        #dialogueText {
+            font-size: 15px;
+            color: #333;
+            line-height: 1.4;
+            min-height: 24px;
+            white-space: pre-wrap;
+        }
+        /* 對話泡泡的小尾巴 */
+        #dialogue::after {
+            content: '';
+            position: absolute;
+            bottom: -13px;
+            left: 50%;
+            margin-left: -11px;
+            border-left: 11px solid transparent;
+            border-right: 11px solid transparent;
+            border-top: 13px solid #667eea;
+        }
+        #dialogue.you::after { border-top-color: #ff6b6b; }
+        #dialogue.ai::after { border-top-color: #4facfe; }
+        #dialogue.special::after { border-top-color: #ffd23f; }
+
+        /* ============ 音效 / 音樂 開關 ============ */
+        #soundBtns {
+            position: absolute;
+            top: 10px;
+            right: 145px;
+            display: flex;
+            gap: 6px;
+            pointer-events: auto;
+        }
+        .sndBtn {
+            background: rgba(255,255,255,0.92);
+            border: 2px solid #667eea;
+            border-radius: 20px;
+            padding: 5px 12px;
+            font-size: 13px;
+            font-weight: bold;
+            color: #333;
+            cursor: pointer;
+            font-family: 'Microsoft JhengHei', 'PingFang TC', sans-serif;
+        }
+        .sndBtn.off { border-color: #bbb; color: #999; text-decoration: line-through; }
+
+        /* ============ 結算 / 重新開始 ============ */
+        #endPanel {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255,255,255,0.97);
+            border-radius: 18px;
+            padding: 22px 34px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.35);
+            text-align: center;
+            z-index: 200;
+            display: none;
+        }
+        #endPanel.show { display: block; }
+        #endTitle { font-size: 30px; font-weight: bold; color: #667eea; margin-bottom: 8px; }
+        #endSub { font-size: 16px; color: #666; margin-bottom: 16px; }
+        #endScores { font-size: 15px; color: #444; margin-bottom: 18px; line-height: 1.7; }
     </style>
 </head>
 <body>
@@ -298,6 +402,26 @@
             <button class="btn pass" id="btnPass">過</button>
         </div>
         <div id="message" class="panel"></div>
+
+        <!-- 搞笑對話氣泡 -->
+        <div id="dialogue">
+            <div id="dialogueName" class="dlg-name">牌桌</div>
+            <div id="dialogueText"></div>
+        </div>
+
+        <!-- 音效 / 音樂 開關 -->
+        <div id="soundBtns">
+            <button class="sndBtn" id="btnSfx">🔊 音效</button>
+            <button class="sndBtn" id="btnBgm">🎵 音樂</button>
+        </div>
+
+        <!-- 結算面板 -->
+        <div id="endPanel">
+            <div id="endTitle">本局結束</div>
+            <div id="endSub"></div>
+            <div id="endScores"></div>
+            <button class="btn" id="btnRestart">再來一局</button>
+        </div>
     </div>
     
     <!-- 橫屏提示 -->

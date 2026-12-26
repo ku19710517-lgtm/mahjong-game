@@ -1,11 +1,108 @@
 // 卡通麻將遊戲 - Cartoon Mahjong
 // 16 張麻將，4 人，卡通風格，中等 AI
 
+// ==================== 搞笑對話系統 ====================
+// 依照事件抽一句台詞，顯示在對話氣泡裡（打字機效果）。
+// 每位玩家都有自己的人口風格：你是新手，上家是嘴砲王，AI 是機器人。
+const DIALOGUE = {
+    // 你（玩家 0）：新手葵 tat
+    you: {
+        draw: ['手滑了…', '這張我不要，謝謝。', '等等我算一下…', '呃，這副牌有問題吧？',
+               '喔喔喔來了！', '不要九萬不要九萬不要九萬', '先碰再說！', '我手機快沒電了…'],
+        chi:  ['吃！', '湊一手！', '這個順子我拿走了～'],
+        peng: ['碰！', '三張一樣，爽！', '不好意思，這張歸我了'],
+        hu:  ['胡了！哈！', '我終於贏了一次！', '看到了吧？我很會吧！'],
+        ting: ['聽牌了…就是差那麼一點！', '完了完了，這下有得等了'],
+        lose: ['我是不是不該摸這張…', '你們串通好了是不是', '下把一定翻盤！'],
+        win:  ['看到沒！我說我會贏！', '這局運氣好而已，下一把才是真實力'],
+    },
+    // AI 玩家：機器人腔 + 偶爾吐槽
+    ai: {
+        draw: ['計算中…', '此牌效能評估：負值。', '丟棄。', '資料不足，隨機。',
+               '依照機率模型，這張不該留。', '嗯…（運算聲）'],
+        chi:  ['吃。', '組合優化完成。', '此順子可接受。'],
+        peng: ['碰。', '三張同型，效率提升。', '取得。'],
+        hu:  ['胡牌。', '運算結果：勝率 100%。', '目標達成。'],
+        ting: ['聽牌已鎖定。', '等待最佳牌。'],
+        lose: ['系統判定：敗北。', '重新初始化…', '這個機率不合理，我要回報。'],
+        win:  ['任務完成。', '勝率如預期。', '這是演算法，不是運氣。'],
+    },
+    // 特殊狀況插話
+    special: {
+        flower:   ['哇！花牌，連莊！', '發財了發財了', '這花開得真漂亮～'],
+        draw:     ['來啦來啦～', '摸牌時間！', '看看今天的手氣'],
+        start:    ['各位老闆，開牌了！', '今天手氣 hopefully 不錯～', '三缺一？不，四缺一！'],
+        kong:     ['槓！爽！', '槓了槓了，發大財！', '四張一樣，這不槓對不起自己'],
+        exhaustive:['流局啦…牌都摸完了', '沒人胡，這局算和了', '平手，誰都沒贏'],
+    },
+};
+
+/** 對話氣泡：打字機效果把台詞打出來 */
+class DialogueBox {
+    constructor() {
+        this.el = null;
+        this.nameEl = null;
+        this.textEl = null;
+        this.timer = null;
+        this.current = '';
+        this.shown = 0;
+        this.history = [];
+    }
+
+    init() {
+        this.el = document.getElementById('dialogue');
+        this.nameEl = document.getElementById('dialogueName');
+        this.textEl = document.getElementById('dialogueText');
+    }
+
+    /**
+     * 說一句話。
+     * @param {string} who   說話者（顯示名稱）
+     * @param {string} text  台詞
+     * @param {string} cls   泡泡樣式（you / ai / special）
+     */
+    say(who, text, cls = 'ai') {
+        if (!this.el) this.init();
+        if (!this.el) return;
+        if (this.timer) { clearInterval(this.timer); this.timer = null; }
+        this.current = text;
+        this.shown = 0;
+        this.nameEl.textContent = who;
+        this.nameEl.className = 'dlg-name ' + cls;
+        this.textEl.textContent = '';
+        this.el.className = 'dlg ' + cls + ' show';
+        // 打字機：每 35ms 多吐一個字
+        this.timer = setInterval(() => {
+            this.shown++;
+            this.textEl.textContent = this.current.slice(0, this.shown);
+            if (this.shown >= this.current.length) {
+                clearInterval(this.timer);
+                this.timer = null;
+            }
+        }, 35);
+        this.history.push({ who, text, cls });
+    }
+
+    hide() {
+        if (this.timer) { clearInterval(this.timer); this.timer = null; }
+        if (this.el) this.el.classList.remove('show');
+    }
+}
+
 // ==================== 聲音系統 ====================
+// 全部用 WebAudio 即時合成，零音檔。音效 = 一次性 oscillator；
+// 背景音樂 = 一個可循環的音序器（setInterval 排程產生音符）。
 class SoundManager {
     constructor() {
         this.audioContext = null;
         this.enabled = true;
+        this.bgmEnabled = true;
+        this.bgmTimer = null;
+        this.bgmStep = 0;
+        this.bgmNextTime = 0;
+        this.masterGain = null;
+        this.bgmGain = null;
+        this.sfxGain = null;
         this.init();
     }
     
@@ -13,94 +110,220 @@ class SoundManager {
         // 初始化音頻上下文
         try {
             this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            this.masterGain = this.audioContext.createGain();
+            this.masterGain.gain.value = 0.9;
+            this.masterGain.connect(this.audioContext.destination);
+            this.bgmGain = this.audioContext.createGain();
+            this.bgmGain.gain.value = 0.16;      // 背景音樂壓低，不搶音效
+            this.bgmGain.connect(this.masterGain);
+            this.sfxGain = this.audioContext.createGain();
+            this.sfxGain.gain.value = 1.0;
+            this.sfxGain.connect(this.masterGain);
         } catch (e) {
             console.warn('Web Audio API 不支持');
             this.enabled = false;
         }
     }
+
+    /** 瀏覽器要求第一次使用者手勢才能播聲音 */
+    resume() {
+        if (!this.audioContext) return;
+        if (this.audioContext.state === 'suspended') {
+            this.audioContext.resume();
+        }
+    }
+    
+    /** 共用：產生一個 oscillator 並做音量包絡 */
+    _tone({ freq, dur = 0.2, type = 'sine', vol = 0.2, slide = 0, delay = 0, dest = null }) {
+        if (!this.audioContext) return;
+        // 音效總開關只管音效，不影響背景音樂（背景音樂有自己的開關）
+        if (dest === this.bgmGain) {
+            if (!this.bgmEnabled) return;
+        } else if (!this.enabled) {
+            return;
+        }
+        try {
+            const ac = this.audioContext;
+            const t0 = ac.currentTime + delay;
+            const osc = ac.createOscillator();
+            const gain = ac.createGain();
+            osc.connect(gain);
+            gain.connect(dest || this.sfxGain);
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, t0);
+            if (slide) {
+                osc.frequency.exponentialRampToValueAtTime(Math.max(20, freq + slide), t0 + dur);
+            }
+            gain.gain.setValueAtTime(0.0001, t0);
+            gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, vol), t0 + 0.012);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+            osc.start(t0);
+            osc.stop(t0 + dur + 0.05);
+        } catch (e) { /* 音效是加分項，永遠不能讓遊戲當掉 */ }
+    }
+
+    /** 共用：白噪音（打牌碰撞聲） */
+    _noise({ dur = 0.15, vol = 0.15, delay = 0 }) {
+        if (!this.enabled || !this.audioContext) return;
+        try {            const ac = this.audioContext;
+            const t0 = ac.currentTime + delay;
+            const n = Math.floor(ac.sampleRate * dur);
+            const buf = ac.createBuffer(1, n, ac.sampleRate);
+            const d = buf.getChannelData(0);
+            for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+            const src = ac.createBufferSource();
+            src.buffer = buf;
+            const g = ac.createGain();
+            g.gain.setValueAtTime(vol, t0);
+            g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+            src.connect(g); g.connect(this.sfxGain);
+            src.start(t0);
+        } catch (e) {}
+    }
     
     // 播放碰牌聲音
     playPeng() {
-        if (!this.enabled || !this.audioContext) return;
-        
-        const oscillator = this.audioContext.createOscillator();
-        const gainNode = this.audioContext.createGain();
-        
-        oscillator.connect(gainNode);
-        gainNode.connect(this.audioContext.destination);
-        
-        oscillator.frequency.value = 800;
-        oscillator.type = 'sine';
-        
-        gainNode.gain.setValueAtTime(0.3, this.audioContext.currentTime);
-        gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.2);
-        
-        oscillator.start(this.audioContext.currentTime);
-        oscillator.stop(this.audioContext.currentTime + 0.2);
+        this._tone({ freq: 800, dur: 0.2, type: 'sine', vol: 0.3 });
+        this._tone({ freq: 1200, dur: 0.14, type: 'triangle', vol: 0.14, delay: 0.05 });
     }
     
     // 播放吃牌聲音
     playChi() {
-        if (!this.enabled || !this.audioContext) return;
-        
-        const oscillator = this.audioContext.createOscillator();
-        const gainNode = this.audioContext.createGain();
-        
-        oscillator.connect(gainNode);
-        gainNode.connect(this.audioContext.destination);
-        
-        oscillator.frequency.value = 600;
-        oscillator.type = 'sine';
-        
-        gainNode.gain.setValueAtTime(0.2, this.audioContext.currentTime);
-        gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.15);
-        
-        oscillator.start(this.audioContext.currentTime);
-        oscillator.stop(this.audioContext.currentTime + 0.15);
+        this._tone({ freq: 600, dur: 0.15, type: 'sine', vol: 0.2 });
+        this._tone({ freq: 800, dur: 0.12, type: 'sine', vol: 0.12, delay: 0.04 });
     }
     
     // 播放打牌聲音
     playDiscard() {
-        if (!this.enabled || !this.audioContext) return;
-        
-        const oscillator = this.audioContext.createOscillator();
-        const gainNode = this.audioContext.createGain();
-        
-        oscillator.connect(gainNode);
-        gainNode.connect(this.audioContext.destination);
-        
-        oscillator.frequency.value = 400;
-        oscillator.type = 'square';
-        
-        gainNode.gain.setValueAtTime(0.1, this.audioContext.currentTime);
-        gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.1);
-        
-        oscillator.start(this.audioContext.currentTime);
-        oscillator.stop(this.audioContext.currentTime + 0.1);
+        this._noise({ dur: 0.12, vol: 0.12 });
+        this._tone({ freq: 400, dur: 0.1, type: 'square', vol: 0.08 });
     }
     
     // 播放胡牌聲音
     playHu() {
-        if (!this.enabled || !this.audioContext) return;
-        
         // 播放和弦
         const frequencies = [523.25, 659.25, 783.99]; // C, E, G
         frequencies.forEach((freq, index) => {
-            const oscillator = this.audioContext.createOscillator();
-            const gainNode = this.audioContext.createGain();
-            
-            oscillator.connect(gainNode);
-            gainNode.connect(this.audioContext.destination);
-            
-            oscillator.frequency.value = freq;
-            oscillator.type = 'sine';
-            
-            gainNode.gain.setValueAtTime(0.2, this.audioContext.currentTime + index * 0.1);
-            gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + index * 0.1 + 0.5);
-            
-            oscillator.start(this.audioContext.currentTime + index * 0.1);
-            oscillator.stop(this.audioContext.currentTime + index * 0.1 + 0.5);
+            this._tone({ freq, dur: 0.5, type: 'sine', vol: 0.2, delay: index * 0.1 });
         });
+        // 加上滑音收尾
+        this._tone({ freq: 1046.5, dur: 0.6, type: 'triangle', vol: 0.18, delay: 0.4, slide: 400 });
+    }
+
+    /* ---------------- 額外音效 ---------------- */
+
+    /** 摸牌聲 */
+    playDraw() {
+        this._tone({ freq: 520, dur: 0.09, type: 'triangle', vol: 0.1 });
+        this._tone({ freq: 660, dur: 0.09, type: 'triangle', vol: 0.08, delay: 0.05 });
+    }
+
+    /** 槓牌聲：比碰牌更低更厚 */
+    playKang() {
+        this._tone({ freq: 300, dur: 0.35, type: 'sawtooth', vol: 0.22, slide: -120 });
+        this._noise({ dur: 0.2, vol: 0.16, delay: 0.02 });
+    }
+
+    /** 聽牌提示音 */
+    playTing() {
+        this._tone({ freq: 880, dur: 0.16, type: 'sine', vol: 0.16 });
+        this._tone({ freq: 1174.7, dur: 0.22, type: 'sine', vol: 0.14, delay: 0.09 });
+    }
+
+    /** 流局 / 結束的失敗音 */
+    playLose() {
+        this._tone({ freq: 300, dur: 0.45, type: 'sawtooth', vol: 0.16, slide: -180 });
+    }
+
+    /** 搞笑對話跳出來的「啵」一聲 */
+    playBlip() {
+        this._tone({ freq: 700 + Math.random() * 300, dur: 0.07, type: 'square', vol: 0.07, slide: 200 });
+    }
+
+    /* ---------------- 背景音樂 ---------------- */
+    // 一段輕快的五聲音階循環，用 setInterval 預排程。
+    // 音符用「五聲音階」聽起來像東方風，不會太吵。
+    startBgm() {
+        if (!this.audioContext) return;
+        if (!this.bgmEnabled) return;
+        this.resume();
+        if (this.bgmTimer) return;
+        // 五聲音階（宮商角徵羽）對應的 MIDI 音高
+        const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];
+        this.bgmScale = scale;
+        this.bgmBase = 220;   // A3
+        this.bgmStep = 0;
+        const BPM = 96;
+        this.bgmBeat = 60 / BPM;              // 每拍秒數
+        this.bgmBeatMs = (60 / BPM) * 1000;   // 每拍毫秒
+        // 用 wall clock 排程（AudioContext 被瀏覽器暫停時 currentTime 不會前進）
+        this.bgmNextWall = performance.now() + 150;
+        this.bgmTimer = setInterval(() => this._bgmSchedule(), 60);
+        this._bgmSchedule();
+    }
+
+    stopBgm() {
+        if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; }
+        this.bgmStep = 0;
+    }
+
+    /**
+     * 預排程：在未來 0.4 秒內把該彈的音符排進音訊時間軸。
+     * 用 wall clock 決定「什麼時候該彈」，再用 audioContext.currentTime 當基準點排程，
+     * 這樣即使 AudioContext 處於 suspended，節奏器仍會持續推進。
+     */
+    _bgmSchedule() {
+        if (!this.audioContext || !this.bgmEnabled) return;
+        const ac = this.audioContext;
+        const nowMs = performance.now();
+        // 安全上限：最多一次排 8 步，避免時間軸被塞爆
+        let guard = 0;
+        while (this.bgmNextWall < nowMs + 400 && guard++ < 8) {
+            const step = this.bgmStep;
+            const s = this.bgmScale;
+            // 一小節 8 步：低音 → 中音 → 高音 → 修飾音
+            const pattern = [
+                [0, -12], [4, 0], [2, 0], [7, 0],
+                [5, 0], [3, 0], [4, 0], [2, 12]
+            ];
+            const [idx, oct] = pattern[step % pattern.length];
+            const freq = this.bgmBase * Math.pow(2, (s[idx] + oct) / 12);
+            const delay = Math.max(0, (this.bgmNextWall - nowMs) / 1000);
+            // 每 4 步加一個打擊感（低音鼓）
+            if (step % 4 === 0) {
+                this._tone({ freq: 110, dur: 0.16, type: 'sine', vol: 0.22,
+                             delay, dest: this.bgmGain });
+            }
+            // 主旋律
+            this._tone({ freq, dur: this.bgmBeat * 0.85, type: 'triangle', vol: 0.30,
+                         delay, dest: this.bgmGain });
+            // 每次循環加一個裝飾音
+            if (step % 8 === 4) {
+                this._tone({ freq: freq * 1.5, dur: this.bgmBeat * 0.5, type: 'sine', vol: 0.12,
+                             delay, dest: this.bgmGain });
+            }
+            this.bgmNextWall += this.bgmBeatMs;
+            this.bgmStep++;
+        }
+        this.bgmNextTime = this.bgmNextWall;
+    }
+
+    /** 音樂開關 */
+    toggleBgm() {
+        this.bgmEnabled = !this.bgmEnabled;
+        if (this.bgmEnabled) {
+            this.startBgm();
+        } else {
+            this.stopBgm();
+        }
+        return this.bgmEnabled;
+    }
+
+    /** 音效總開關 */
+    toggleSfx() {
+        this.enabled = !this.enabled;
+        if (this.enabled) this.resume();
+        return this.enabled;
     }
 }
 
@@ -109,6 +332,7 @@ const CONFIG = {
     TILE_WIDTH: 40,   // 縮小牌寬度（從 60 改為 40）
     TILE_HEIGHT: 60,  // 縮小牌高度（從 80 改為 60）
     HAND_SIZE: 16,
+    MAX_MELDS: 5,        // 16 張麻將：5 組面子 + 1 對眼 = 17 張
     AI_THINK_TIME: 1000,
     COLORS: {
         table: '#4a9c5c',
@@ -133,6 +357,7 @@ const TILE_TYPES = {
 class GameState {
     constructor() {
         this.wall = [];
+        this.flowers = [];              // 已亮出的花牌（不佔手牌位置，但仍是牌堆的一部分）
         this.players = [[], [], [], []]; // 4 個玩家的手牌
         this.discards = [[], [], [], []]; // 4 個玩家的棄牌
         this.melds = [[], [], [], []]; // 4 個玩家的副露
@@ -141,6 +366,7 @@ class GameState {
         this.phase = 'waiting'; // waiting, drawing, discarding, claiming
         this.lastDiscard = null;
         this.lastDiscardPlayer = -1;
+        this.winningTile = null;       // 被胡掉的那張牌（勝利牌，仍是牌堆的一部分）
     }
     
     initWall() {
@@ -187,13 +413,14 @@ class GameState {
             // 莊家（player 0）發 17 張，其他玩家發 16 張
             const handSize = (i === 0) ? CONFIG.HAND_SIZE + 1 : CONFIG.HAND_SIZE;
             let dealt = 0;
-            
-            // 發牌時處理花牌：花牌不佔手牌位置
+
+            // 發牌時處理花牌：亮出但不佔手牌位置
             while (dealt < handSize && this.wall.length > 0) {
                 let tile = this.wall.pop();
-                // 如果是花牌，跳過（不加入手牌），繼續抽下一張
+                // 如果是花牌，亮出來（不加入手牌），繼續抽下一張
                 if (tile.suit === 'HUA') {
-                    continue;  // 跳過花牌，不計入發牌數量
+                    this.flowers.push(tile);
+                    continue;  // 花牌不計入發牌數量
                 }
                 this.players[i].push(tile);
                 dealt++;
@@ -212,13 +439,73 @@ class GameState {
         });
     }
     
+    /**
+     * 摸牌。摸到花牌就亮出（放進 this.flowers，不佔手牌位置）並繼續摸，
+     * 直到摸到一般牌為止。回傳摸到的牌；花牌數記在 lastFlowerCount。
+     */
     drawTile(playerIndex) {
-        if (this.wall.length === 0) return null;
-        const tile = this.wall.pop();
-        this.players[playerIndex].push(tile);  // 加入手牌（不整理，讓玩家看到摸了什麼牌）
-        return tile;
+        let guard = 0;
+        let flowers = 0;
+        while (guard++ < 20) {
+            if (this.wall.length === 0) return null;
+            const tile = this.wall.pop();
+            if (tile.suit === 'HUA') {
+                this.flowers.push(tile);
+                flowers++;
+                continue;
+            }
+            this.players[playerIndex].push(tile);  // 加入手牌（不整理，讓玩家看到摸了什麼牌）
+            this.lastFlowerCount = flowers;
+            return tile;
+        }
+        return null;
+    }
+
+    /**
+     * 槓之後的「補牌」：從牌堆的另一端（死牌端）摸。
+     * 摸到花牌要一直補到非花牌為止（花牌不佔手牌位置）。
+     * 回傳摸到的牌（花牌會回傳 null，由呼叫端處理加台）。
+     */
+    drawReplacement(playerIndex) {
+        let guard = 0;
+        let flowers = 0;
+        while (guard++ < 20) {
+            if (this.wall.length === 0) return null;
+            const tile = this.wall.shift();
+            if (tile.suit === 'HUA') { this.flowers.push(tile); flowers++; continue; }
+            this.players[playerIndex].push(tile);
+            this.lastFlowerCount = flowers;
+            return tile;
+        }
+        return null;
     }
     
+    /**
+     * 某張牌被吃/碰/槓/胡拿走時，把它從棄牌堆移除。
+     * （否則這張牌會同時算在「棄牌堆」和「副露」裡，牌張總數會多算）
+     */
+    claimDiscard(tile) {
+        if (!tile) return;
+        for (let i = 0; i < this.discards.length; i++) {
+            const idx = this.discards[i].findIndex(t =>
+                t.suit === tile.suit && t.num === tile.num);
+            if (idx !== -1) {
+                this.discards[i].splice(idx, 1);
+                return;
+            }
+        }
+    }
+
+    /**
+     * 被胡掉的那張牌：從棄牌堆移到 winningTile。
+     * 這張牌並沒有消失，它變成了「勝利牌」，所以牌張總數要守恆。
+     */
+    claimForWin(tile) {
+        if (!tile) return;
+        this.claimDiscard(tile);
+        this.winningTile = tile;
+    }
+
     discardTile(playerIndex, tileIndex) {
         const tile = this.players[playerIndex].splice(tileIndex, 1)[0];
         this.discards[playerIndex].push(tile);
@@ -231,6 +518,8 @@ class GameState {
     canChi(playerIndex, tile) {
         // 只能吃上家的牌（playerIndex - 1）
         if (tile.suit === 'FENG' || tile.suit === 'SANYUAN' || tile.suit === 'HUA') return false;
+        // 副露不能超過 5 個
+        if (this.melds[playerIndex].length >= CONFIG.MAX_MELDS) return false;
         
         const hand = this.players[playerIndex];
         const sameSuit = hand.filter(t => t.suit === tile.suit);
@@ -277,12 +566,23 @@ class GameState {
         return options;
     }
     
-    // 聽牌檢查：計算還差哪些牌可以胡
+    /**
+     * 聽牌檢查：計算還差哪些牌可以胡。
+     *
+     * 台灣 16 張麻將：每人手牌 16 張，胡牌型 = 5 面子 + 1 對眼（17 張）。
+     * 副露 N 個面子時（每個副露吃掉 3 張手牌），
+     *   手牌張數 = 16 - 3N（尚未摸牌）或 17 - 3N（已摸牌）
+     * 聽牌 = 已摸牌且手牌只差 1 張就能湊成 5-N 面子 + 1 對眼。
+     */
     getTingTiles(playerIndex) {
         const hand = this.players[playerIndex];
-        if (hand.length % 3 !== 1) return []; // 必須是 3n+1 張（摸牌後）
-        
+        const meldCount = this.melds[playerIndex].length;
+        // 聽牌狀態 = 剛打完牌的手牌 = 16 - 3N 張（再摸 1 張即可胡）
+        const tingLen = 16 - meldCount * 3;
+        if (hand.length !== tingLen) return []; // 不是聽牌狀態
+
         const tingTiles = [];
+        // 副露的每個碰/吃/槓都算一個面子 → 聽牌時手牌只需湊 (5-meldCount) 面子+1對
         const suits = ['WAN', 'TONG', 'TIAO'];
         const fengNames = ['東', '南', '西', '北'];
         const sanyuanNames = ['中', '發', '白'];
@@ -292,7 +592,7 @@ class GameState {
             for (let num = 1; num <= 9; num++) {
                 const testTile = { suit, num };
                 const testHand = [...hand, testTile];
-                if (this.checkWin(testHand)) {
+                if (this.checkWin(testHand, meldCount)) {
                     tingTiles.push(testTile);
                 }
             }
@@ -302,7 +602,7 @@ class GameState {
         for (let num = 1; num <= 4; num++) {
             const testTile = { suit: 'FENG', num };
             const testHand = [...hand, testTile];
-            if (this.checkWin(testHand)) {
+            if (this.checkWin(testHand, meldCount)) {
                 tingTiles.push(testTile);
             }
         }
@@ -311,7 +611,7 @@ class GameState {
         for (let num = 1; num <= 3; num++) {
             const testTile = { suit: 'SANYUAN', num };
             const testHand = [...hand, testTile];
-            if (this.checkWin(testHand)) {
+            if (this.checkWin(testHand, meldCount)) {
                 tingTiles.push(testTile);
             }
         }
@@ -320,40 +620,64 @@ class GameState {
     }
     
     canPeng(playerIndex, tile) {
+        // 副露不能超過 5 個（16 張麻將：5 面子 + 1 對 = 17 張）
+        if (this.melds[playerIndex].length >= CONFIG.MAX_MELDS) return false;
         const hand = this.players[playerIndex];
         const count = hand.filter(t => t.suit === tile.suit && t.num === tile.num).length;
         return count >= 2;
     }
-    
+
     canKang(playerIndex, tile) {
+        // 明槓：手上剛好 3 張 + 別人打出的第 4 張
+        if (this.melds[playerIndex].length >= CONFIG.MAX_MELDS) return false;
         const hand = this.players[playerIndex];
         const count = hand.filter(t => t.suit === tile.suit && t.num === tile.num).length;
-        return count >= 3;
+        return count === 3;
     }
     
     canHu(playerIndex, tile) {
         const hand = [...this.players[playerIndex], tile];
-        return this.checkWin(hand);
+        // 副露的每個碰/吃/槓都算一個面子（必須帶，否則副露後永遠胡不了）
+        const meldCount = this.melds[playerIndex].length;
+        return this.checkWin(hand, meldCount);
     }
     
-    checkWin(hand) {
-        // 胡牌檢查：4 面子 + 1 對子
+    /**
+     * 胡牌檢查（台灣 16 張麻將規則：5 組面子 + 1 對眼 = 17 張）。
+     *
+     * @param {Array} hand     手牌（不含已副露的面子）
+     * @param {number} meldCount 已副露的面子數（碰/吃/槓各算 1 個面子）
+     *
+     * 麻將胡牌 = 5 個面子 + 1 個對子。副露的每個碰/吃/槓都已經算一個面子，
+     * 所以手牌只需要湊出 (5 - meldCount) 個面子 + 1 個對子。
+     */
+    checkWin(hand, meldCount = 0) {
         // 面子：順子（3 張連續）或刻子（3 張相同）
-        if (hand.length % 3 !== 2) return false;
-        
+        const needMelds = 5 - meldCount;
+        if (needMelds < 0) return false;
+        // 手牌張數必須剛好等於 needMelds*3 + 2
+        if (hand.length !== needMelds * 3 + 2) return false;
+
         const counts = {};
         hand.forEach(t => {
             const key = `${t.suit}_${t.num}`;
             counts[key] = (counts[key] || 0) + 1;
         });
-        
-        // 遞歸檢查：嘗試組成 4 面子 + 1 對子
-        return this.checkWinRecursive(counts, 0, false);
+
+        // 遞迴檢查：嘗試組成 needMelds 個面子 + 1 對子
+        return this.checkWinRecursive(counts, 0, false, needMelds);
     }
-    
-    checkWinRecursive(counts, melds, hasPair) {
-        // 已經組成 4 面子 + 1 對子 → 胡牌
-        if (melds === 4 && hasPair) {
+
+    /**
+     * 遞迴檢查：嘗試組成 needMelds 個面子 + 1 個對子。
+     *
+     * 關鍵：每次必須挑「花色序最小、數字最小」的那張牌來處理。
+     * 若挑錯牌（例如挑到 TIAO_4 而手上有 TIAO_3,4,5），
+     * 順子方向就被限制死（只能往 TIAO_4,5,6 湊），會誤判為不能胡。
+     */
+    checkWinRecursive(counts, melds, hasPair, needMelds = 5) {
+        // 已經組成 needMelds 個面子 + 1 對子 → 胡牌
+        if (melds === needMelds && hasPair) {
             // 檢查是否還有剩餘的牌
             let totalTiles = 0;
             for (let count of Object.values(counts)) {
@@ -361,104 +685,193 @@ class GameState {
             }
             return totalTiles === 0;
         }
-        
-        // 已經超過 4 面子 → 失敗
-        if (melds > 4) return false;
-        
-        // 找到第一種還有牌的牌
-        for (let [key, count] of Object.entries(counts)) {
-            if (count === 0) continue;
-            
-            const [suit, num] = key.split('_');
-            const numNum = parseInt(num);
-            
-            // 嘗試組刻子（3 張相同）
-            if (count >= 3) {
-                counts[key] -= 3;
-                if (this.checkWinRecursive(counts, melds + 1, hasPair)) {
-                    counts[key] += 3;
-                    return true;
-                }
+
+        // 已經超過需求的面子數 → 失敗
+        if (melds > needMelds) return false;
+
+        // 找出「最小的一張」還有的牌（固定排序 → 遞迴完整且正確）
+        const suitOrder = ['WAN', 'TONG', 'TIAO', 'FENG', 'SANYUAN'];
+        const keys = Object.keys(counts)
+            .filter(k => counts[k] > 0)
+            .sort((a, b) => {
+                const [sa, na] = a.split('_');
+                const [sb, nb] = b.split('_');
+                const d = suitOrder.indexOf(sa) - suitOrder.indexOf(sb);
+                if (d !== 0) return d;
+                return parseInt(na) - parseInt(nb);
+            });
+
+        if (keys.length === 0) return false;
+
+        const key = keys[0];
+        const count = counts[key];
+        const [suit, num] = key.split('_');
+        const numNum = parseInt(num);
+
+        // 嘗試組刻子（3 張相同）
+        if (count >= 3) {
+            counts[key] -= 3;
+            if (this.checkWinRecursive(counts, melds + 1, hasPair, needMelds)) {
                 counts[key] += 3;
+                return true;
             }
-            
-            // 嘗試組順子（3 張連續，只限萬筒條）
-            if (suit !== 'FENG' && suit !== 'SANYUAN' && numNum <= 7) {
-                const key2 = `${suit}_${numNum + 1}`;
-                const key3 = `${suit}_${numNum + 2}`;
-                if ((counts[key2] || 0) >= 1 && (counts[key3] || 0) >= 1) {
-                    counts[key] -= 1;
-                    counts[key2] -= 1;
-                    counts[key3] -= 1;
-                    if (this.checkWinRecursive(counts, melds + 1, hasPair)) {
-                        counts[key] += 1;
-                        counts[key2] += 1;
-                        counts[key3] += 1;
-                        return true;
-                    }
+            counts[key] += 3;
+        }
+
+        // 嘗試組順子（3 張連續，只限萬筒條；這張牌必須是最小的那張）
+        if (suit !== 'FENG' && suit !== 'SANYUAN' && numNum <= 7) {
+            const key2 = `${suit}_${numNum + 1}`;
+            const key3 = `${suit}_${numNum + 2}`;
+            if ((counts[key2] || 0) >= 1 && (counts[key3] || 0) >= 1) {
+                counts[key] -= 1;
+                counts[key2] -= 1;
+                counts[key3] -= 1;
+                if (this.checkWinRecursive(counts, melds + 1, hasPair, needMelds)) {
                     counts[key] += 1;
                     counts[key2] += 1;
                     counts[key3] += 1;
-                }
-            }
-            
-            // 嘗試組對子（2 張相同）
-            if (count >= 2 && !hasPair) {
-                counts[key] -= 2;
-                if (this.checkWinRecursive(counts, melds, true)) {
-                    counts[key] += 2;
                     return true;
                 }
-                counts[key] += 2;
+                counts[key] += 1;
+                counts[key2] += 1;
+                counts[key3] += 1;
             }
-            
-            // 這張牌無法組成面子 → 失敗
-            return false;
         }
-        
+
+        // 嘗試組對子（2 張相同）
+        if (count >= 2 && !hasPair) {
+            counts[key] -= 2;
+            if (this.checkWinRecursive(counts, melds, true, needMelds)) {
+                counts[key] += 2;
+                return true;
+            }
+            counts[key] += 2;
+        }
+
+        // 這張牌無法組成面子 → 失敗
         return false;
-    }
-}
+    }}
 
 // ==================== AI 邏輯 ====================
+// ==================== AI ====================
+// AI 邏輯：不再用寫死的隨機機率，而是依手牌內容判斷。
+// 原則：
+//   碰 → 手上剛好有對子（且未滿 4 副露），風牌/三元牌優先
+//   吃 → 能湊順子且不拆掉對子（未滿 4 副露）
+//   槓 → 手上已有 3 張（未滿 4 副露）
+//   打牌 → 先打孤張，再打最沒用的字牌，最後才動對子
 class MahjongAI {
     constructor(playerIndex) {
         this.playerIndex = playerIndex;
     }
-    
+
+    /** 手上是否已滿副露上限（滿了不能再吃碰槓） */
+    meldFull(gameState) {
+        return gameState.melds[this.playerIndex].length >= CONFIG.MAX_MELDS;
+    }
+
+    /** 這張牌是不是「字牌」（風牌/三元牌）→ 碰的價值高 */
+    isHonor(tile) {
+        return tile.suit === 'FENG' || tile.suit === 'SANYUAN';
+    }
+
+    /** 手上這張牌有幾張 */
+    countOf(gameState, tile) {
+        return gameState.players[this.playerIndex]
+            .filter(t => t.suit === tile.suit && t.num === tile.num).length;
+    }
+
     shouldChi(tile, gameState) {
-        return Math.random() > 0.7; // 30% 機率吃
+        if (this.meldFull(gameState)) return false;
+        if (!gameState.canChi(this.playerIndex, tile)) return false;
+        const hand = gameState.players[this.playerIndex];
+
+        // 吃牌會拆掉手上的對子 → 不吃（除非是搭順子的關鍵牌）
+        const options = gameState.getChiOptions(this.playerIndex, tile);
+        for (const opt of options) {
+            const used = opt.filter(t => !(t.suit === tile.suit && t.num === tile.num));
+            // 如果湊這手順子會拆掉某張牌的對子，就不考慮
+            let breaksPair = false;
+            used.forEach(t => {
+                if (this.countOf(gameState, t) >= 2) breaksPair = true;
+            });
+            if (!breaksPair) return true;
+        }
+        return false;
     }
-    
+
     shouldPeng(tile, gameState) {
-        return Math.random() > 0.5; // 50% 機率碰
+        if (this.meldFull(gameState)) return false;
+        const count = this.countOf(gameState, tile);
+        if (count < 2) return false;
+
+        // 字牌（風/三元）碰掉最划算 → 幾乎都碰
+        if (this.isHonor(tile)) return true;
+
+        // 數牌：手上剛好只有這一對（不是三張）才碰，避免沖掉手牌
+        return count === 2;
     }
-    
+
     shouldKang(tile, gameState) {
-        return Math.random() > 0.6; // 40% 機率槓
+        if (this.meldFull(gameState)) return false;
+        return this.countOf(gameState, tile) >= 3;
     }
-    
+
     chooseDiscard(gameState) {
         const hand = gameState.players[this.playerIndex];
         if (hand.length === 0) return 0;
-        
-        // 中等 AI：保留對子和順子，打出孤張
+
         const counts = {};
         hand.forEach((t, idx) => {
             const key = `${t.suit}_${t.num}`;
             if (!counts[key]) counts[key] = [];
             counts[key].push(idx);
         });
-        
-        // 優先打出單張
-        for (let [key, indices] of Object.entries(counts)) {
+
+        // 判斷某張牌是否是「孤張」（沒有人能跟它組成任何組合）
+        const isIsolated = (tile) => {
+            const same = counts[`${tile.suit}_${tile.num}`];
+            if (same && same.length >= 2) return false;         // 有對子
+            if (tile.suit === 'FENG' || tile.suit === 'SANYUAN') {
+                // 字牌：只有自己一張且沒有對子 → 孤張（除非是三元牌）
+                return !(tile.suit === 'SANYUAN' && tile.num === 2);
+            }
+            // 數牌：左右都沒有同花色相鄰牌
+            const has = (n) => (counts[`${tile.suit}_${n}`] || []).length > 0;
+            return !(has(tile.num - 1) || has(tile.num + 1) || has(tile.num - 2) || has(tile.num + 2));
+        };
+
+        // 1) 先打孤張
+        for (const [key, indices] of Object.entries(counts)) {
             if (indices.length === 1) {
-                return indices[0];
+                const tile = hand[indices[0]];
+                if (isIsolated(tile)) return indices[0];
             }
         }
-        
-        // 沒有單張，隨機打一張
-        return Math.floor(Math.random() * hand.length);
+
+        // 2) 再打非三元牌的孤字
+        for (const [key, indices] of Object.entries(counts)) {
+            if (indices.length === 1) {
+                const tile = hand[indices[0]];
+                if (tile.suit === 'FENG' || (tile.suit === 'SANYUAN' && tile.num !== 2)) {
+                    return indices[0];
+                }
+            }
+        }
+
+        // 3) 都打不掉 → 打出離任何順子最遠的那張（例如 1 萬/9 萬）
+        let worstIdx = 0, worstScore = -Infinity;
+        for (const [key, indices] of Object.entries(counts)) {
+            const tile = hand[indices[0]];
+            if (tile.suit === 'FENG' || tile.suit === 'SANYUAN') continue;
+            // 分數越低越該打：邊張(1/9)比中間張更該打
+            let score = 10 - Math.min(tile.num - 1, 9 - tile.num);
+            if (score > worstScore) { worstScore = score; worstIdx = indices[0]; }
+        }
+        if (worstScore > -Infinity) return worstIdx;
+
+        // 4) 最後才動對子
+        return 0;
     }
 }
 
@@ -487,12 +900,19 @@ class MahjongRenderer {
         
         window.addEventListener('resize', () => this.onResize());
         this.canvas.addEventListener('click', (e) => this.onClick(e));
-        this.canvas.addEventListener('touchstart', (e) => this.onTouch(e));
+        // 必須加 passive:false，否則 Chrome 會忽略 preventDefault() 並丟出警告
+        // （與射擊遊戲同一個 bug）
+        this.canvas.addEventListener('touchstart', (e) => this.onTouch(e), { passive: false });
     }
     
+    /** 牌寬相對於基準 40px 的比例（字級跟著縮放） */
+    tileScale() {
+        return (this.tileWidth || CONFIG.TILE_WIDTH) / 40;
+    }
+
     drawTile(tile, x, y, isSelected = false) {
         const ctx = this.ctx;
-        const w = CONFIG.TILE_WIDTH;
+        const w = this.tileWidth || CONFIG.TILE_WIDTH;
         const h = CONFIG.TILE_HEIGHT;
         
         // 牌背景
@@ -511,26 +931,26 @@ class MahjongRenderer {
         
         if (tile.suit === 'WAN' || tile.suit === 'TONG' || tile.suit === 'TIAO') {
             // 數字
-            ctx.font = 'bold 20px "Microsoft JhengHei", Arial';
+            ctx.font = `bold ${Math.max(11, Math.round(20 * this.tileScale()))}px "Microsoft JhengHei", Arial`;
             ctx.fillText(tile.num.toString(), x + w/2, y + h/3);
             
             // 花色符號
-            ctx.font = 'bold 16px "Microsoft JhengHei", Arial';
+            ctx.font = `bold ${Math.max(9, Math.round(16 * this.tileScale()))}px "Microsoft JhengHei", Arial`;
             ctx.fillText(TILE_TYPES[tile.suit].symbol, x + w/2, y + 2*h/3);
         } else if (tile.suit === 'HUA') {
             // 花牌
-            ctx.font = 'bold 18px "Microsoft JhengHei", Arial';
+            ctx.font = `bold ${Math.max(11, Math.round(18 * this.tileScale()))}px "Microsoft JhengHei", Arial`;
             const huaSymbols = ['🌸', '🌺', '🎋', '🌼'];
             ctx.fillText(huaSymbols[tile.num - 1] || '花', x + w/2, y + h/2);
         } else if (tile.suit === 'FENG') {
             // 風牌：東南西北
             const fengNames = ['東', '南', '西', '北'];
-            ctx.font = 'bold 24px "Microsoft JhengHei", Arial';
+            ctx.font = `bold ${Math.max(13, Math.round(24 * this.tileScale()))}px "Microsoft JhengHei", Arial`;
             ctx.fillText(fengNames[tile.num - 1] || '風', x + w/2, y + h/2);
         } else if (tile.suit === 'SANYUAN') {
             // 三元牌：中發白
             const sanyuanNames = ['中', '發', '白'];
-            ctx.font = 'bold 24px "Microsoft JhengHei", Arial';
+            ctx.font = `bold ${Math.max(13, Math.round(24 * this.tileScale()))}px "Microsoft JhengHei", Arial`;
             ctx.fillText(sanyuanNames[tile.num - 1] || '元', x + w/2, y + h/2);
         }
     }
@@ -544,16 +964,35 @@ class MahjongRenderer {
             return true;
         });
         
-        // 添加新的牌 - 確保 16 張牌都能顯示
-        const tileWidth = CONFIG.TILE_WIDTH;
+        // 添加新的牌：依畫面寬度自動排版，確保 17 張牌全部在畫面內
         const tileHeight = CONFIG.TILE_HEIGHT;
-        const spacing = 3;  // 縮小間距
-        const totalWidth = hand.length * (tileWidth + spacing);
-        const startX = Math.max(5, (this.canvas.width - totalWidth) / 2);
+        // 可用寬度 = 畫面寬 - 左右留白
+        const availW = this.canvas.width - 12;
+        // 牌寬不縮小太多（字才看得清楚），改用「重疊攤開」的方式排
+        const MIN_TW = 28;
+        let tileWidth = CONFIG.TILE_WIDTH;
+        if (hand.length * (tileWidth + 3) - 3 > availW) {
+            tileWidth = Math.max(MIN_TW, Math.floor((availW + 3) / hand.length) - 3);
+        }
+        this.tileWidth = tileWidth;   // drawTile / 點擊判定共用
+
+        // 每張牌的「步進距離」：不重疊時 = 牌寬 + 間距；
+        // 畫面不夠寬時自動縮小步進 → 牌互相重疊攤開（實體麻將牌的樣子）
+        let step = tileWidth + 3;
+        const needW = hand.length * step - 3;
+        if (needW > availW) {
+            step = (availW - tileWidth) / Math.max(1, hand.length - 1);  // 攤開剛好塞滿
+            if (step < 10) step = 10;   // 下限，避免疊到看不見
+        }
+        const totalWidth = tileWidth + step * (hand.length - 1);
+        // 保證左右邊界都在畫面內
+        let startX = Math.max(6, (this.canvas.width - totalWidth) / 2);
+        startX = Math.min(startX, this.canvas.width - totalWidth - 6);
+        startX = Math.max(6, startX);
         const y = this.canvas.height - tileHeight - 120;  // 距離底部 120px
         
         hand.forEach((tile, index) => {
-            const x = startX + index * (tileWidth + spacing);
+            const x = startX + index * step;
             this.tileMeshes.push({
                 tile,
                 x,
@@ -579,8 +1018,9 @@ class MahjongRenderer {
         const x = event.clientX - rect.left;
         const y = event.clientY - rect.top;
         
+        const tw = this.tileWidth || CONFIG.TILE_WIDTH;
         for (let mesh of this.tileMeshes) {
-            if (x >= mesh.x && x <= mesh.x + CONFIG.TILE_WIDTH &&
+            if (x >= mesh.x && x <= mesh.x + tw &&
                 y >= mesh.y && y <= mesh.y + CONFIG.TILE_HEIGHT) {
                 if (mesh.playerIndex === 0) {
                     this.highlightTile(mesh);
@@ -624,11 +1064,56 @@ class MahjongGame {
         this.renderer = new MahjongRenderer();
         this.ai = [null, new MahjongAI(1), new MahjongAI(2), new MahjongAI(3)];
         this.sound = new SoundManager();
+        this.dialogue = new DialogueBox();
         this.isPlayerTurn = false;
+        this.scores = [0, 0, 0, 0];     // 四家的台數
+        this.gameOver = false;
         
         this.init();
         this.checkOrientation();
+        this.bindSoundButtons();
         window.addEventListener('resize', () => this.checkOrientation());
+    }
+    
+    /** 音效 / 背景音樂 開關 */
+    bindSoundButtons() {
+        const sfxBtn = document.getElementById('btnSfx');
+        const bgmBtn = document.getElementById('btnBgm');
+        if (sfxBtn) {
+            sfxBtn.onclick = () => {
+                const on = this.sound.toggleSfx();
+                sfxBtn.classList.toggle('off', !on);
+                sfxBtn.textContent = on ? '🔊 音效' : '🔇 音效';
+            };
+        }
+        if (bgmBtn) {
+            bgmBtn.onclick = () => {
+                const on = this.sound.toggleBgm();
+                bgmBtn.classList.toggle('off', !on);
+                bgmBtn.textContent = on ? '🎵 音樂' : '🔕 音樂';
+            };
+        }
+    }
+    
+    /** 抽一句台詞並說出來 */
+    speak(who, kind, playerIndex = 0) {
+        const isYou = (playerIndex === 0);
+        const table = isYou ? DIALOGUE.you : DIALOGUE.ai;
+        const lines = table[kind] || table.draw || ['…'];
+        const text = lines[Math.floor(Math.random() * lines.length)];
+        const name = isYou ? '你' : `玩家 ${playerIndex + 1}`;
+        this.dialogue.say(name, text, isYou ? 'you' : 'ai');
+        this.sound.playBlip();
+        return text;
+    }
+    
+    /** 特殊插話（不屬於某個玩家） */
+    speakSpecial(kind) {
+        const lines = DIALOGUE.special[kind] || ['…'];
+        const text = lines[Math.floor(Math.random() * lines.length)];
+        this.dialogue.say('牌桌', text, 'special');
+        this.sound.playBlip();
+        return text;
     }
     
     init() {
@@ -708,26 +1193,20 @@ class MahjongGame {
             this.endGame('流局');
             return;
         }
-        
-        // 處理花牌：亮出並補充（花牌不佔手牌位置）
-        let flowerCount = 0;
-        while (tile && tile.suit === 'HUA') {
-            flowerCount++;
-            this.showMessage(`摸到花牌！(${flowerCount})`);
-            // 從手牌移除花牌（pop 移除最後一張，就是剛摸到的花牌）
-            this.state.players[0].pop();
-            // 補充新牌
-            tile = this.state.drawTile(0);
-            if (!tile) {
-                this.endGame('流局');
-                return;
-            }
+        this.sound.playDraw();
+
+        // 摸到花牌：亮出並加台（drawTile 已經自動補摸到一般牌）
+        const flowerCount = this.state.lastFlowerCount || 0;
+        if (flowerCount > 0) {
+            this.showMessage(`摸到 ${flowerCount} 張花牌！`);
+            this.speakSpecial('flower');
+            this.scores[0] += flowerCount;   // 花牌加台
         }
-        
+
         // 更新手牌顯示
         this.renderer.updateHand(0, this.state.players[0]);
         this.updateUI();
-        
+
         // 檢查是否可以槓（自己回合摸到第 4 張）
         const hand = this.state.players[0];
         const counts = {};
@@ -735,117 +1214,225 @@ class MahjongGame {
             const key = `${t.suit}_${t.num}`;
             counts[key] = (counts[key] || 0) + 1;
         });
-        
+
         for (let [key, count] of Object.entries(counts)) {
             if (count === 4) {
-                // 有 4 張相同的牌，可以槓
+                // 有 4 張相同的牌，可以暗槓
+                this.currentClaim = null;      // 這是自摸槓，不是索賠
+                this.claimContext = null;
+                this.claimFromDiscard = false;
                 this.showActions(['kang', 'pass']);
                 return;
             }
         }
-        
-        // 檢查是否胡牌
-        if (this.state.checkWin(this.state.players[0])) {
+
+        // 檢查是否胡牌（自摸）
+        if (this.state.checkWin(this.state.players[0], this.state.melds[0].length)) {
+            this.currentClaim = null;
+            this.claimContext = null;
+            this.claimFromDiscard = false;   // 自摸，不是吃別人的牌
             this.showActions(['hu', 'pass']);
         }
-        // 玩家現在有 17 張牌，等待點擊出牌
+        // 玩家現在等待點擊出牌
     }
     
     aiTurn() {
         const player = this.state.currentPlayer;
-        
-        // AI 摸牌：處理花牌邏輯
-        let tile = this.state.drawTile(player);
+
+        // AI 摸牌（drawTile 會自動處理花牌：亮出並補摸到一般牌）
+        const tile = this.state.drawTile(player);
         if (!tile) {
             this.endGame('流局');
             return;
         }
-        
-        // 處理花牌：亮出並補充（花牌不佔手牌位置）
-        let flowerCount = 0;
-        while (tile && tile.suit === 'HUA') {
-            flowerCount++;
-            this.showMessage(`玩家 ${player + 1} 摸到花牌！(${flowerCount})`);
-            // 從手牌移除花牌，補充新牌
-            this.state.players[player].pop();
-            tile = this.state.drawTile(player);
-            if (!tile) {
-                this.endGame('流局');
-                return;
-            }
+        this.sound.playDraw();
+
+        const flowerCount = this.state.lastFlowerCount || 0;
+        if (flowerCount > 0) {
+            this.showMessage(`玩家 ${player + 1} 摸到 ${flowerCount} 張花牌！`);
+            this.speak('ai', 'draw', player);
+            this.scores[player] += flowerCount;
         }
         
-        // AI 檢查胡牌
-        if (this.state.checkWin(this.state.players[player])) {
+        // AI 檢查胡牌（自摸；要帶副露數，否則副露後永遠胡不了）
+        if (this.state.checkWin(this.state.players[player], this.state.melds[player].length)) {
             this.showMessage(`玩家 ${player + 1} 胡牌！`);
-            setTimeout(() => this.endGame(`玩家 ${player + 1} 獲勝`), 2000);
+            this.speak('ai', 'hu', player);
+            this.sound.playHu();
+            setTimeout(() => this.endGame(`玩家 ${player + 1} 獲勝`, player), 2000);
             return;
+        }
+
+        // AI 暗槓：自己回合摸到第 4 張相同的牌
+        const kongCounts = {};
+        this.state.players[player].forEach(t => {
+            const key = `${t.suit}_${t.num}`;
+            kongCounts[key] = (kongCounts[key] || 0) + 1;
+        });
+        const kongKey = Object.keys(kongCounts).find(k => kongCounts[k] === 4);
+        if (kongKey) {
+            const [suit, num] = kongKey.split('_');
+            const hand = this.state.players[player];
+            const removed = [];
+            for (let i = hand.length - 1; i >= 0; i--) {
+                if (hand[i].suit === suit && hand[i].num === parseInt(num)) {
+                    removed.unshift(hand.splice(i, 1)[0]);
+                    if (removed.length === 4) break;
+                }
+            }
+            if (removed.length === 4) {
+                this.state.melds[player].push({ type: 'kang', tiles: removed });
+                this.updateMelds();
+                this.sound.playKang();
+                this.showMessage(`玩家 ${player + 1} 暗槓！`);
+                this.speakSpecial('kong');
+                this.scores[player] += 2;
+                const rep = this.state.drawReplacement(player);
+                if (rep && this.state.lastFlowerCount) {
+                    this.scores[player] += this.state.lastFlowerCount;
+                }
+                // 暗槓後要打牌
+                setTimeout(() => {
+                    const discardIndex = this.ai[player].chooseDiscard(this.state);
+                    this.state.discardTile(player, discardIndex);
+                    this.sound.playDiscard();
+                    this.checkClaims(this.state.lastDiscard, player);
+                }, 500);
+                return;
+            }
         }
         
         // AI 打牌
         setTimeout(() => {
             const discardIndex = this.ai[player].chooseDiscard(this.state);
             this.state.discardTile(player, discardIndex);
-            
-            // 檢查其他玩家是否可以吃碰槓胡
-            this.checkClaims(tile, player);
+            this.sound.playDiscard();
+            this.speak('ai', 'draw', player);
+
+            // 檢查其他玩家是否可以吃碰槓胡（用「剛打出去的那張牌」）
+            this.checkClaims(this.state.lastDiscard, player);
         }, 500);
     }
     
+    /**
+     * 檢查其他玩家對「剛打出的牌」能不能吃/碰/槓/胡。
+     *
+     * 優先序（台灣麻將規則）：
+     *   1. 胡牌（任何家都可以，且最優先）
+     *   2. 碰 / 槓（任何家都可以，下家優先）
+     *   3. 吃（只有上家，也就是緊接著打牌的那一家）
+     * 同順位有多人 → 距離打牌者越近的越優先（家 → 對家 → 上家）。
+     *
+     * 真人一律先問（同順位時真人優先），真人按「pass」後 AI 才有機會接。
+     */
     checkClaims(tile, discardPlayer) {
-        // 檢查所有其他玩家是否可以吃碰槓胡
-        // 吃：只有上家（discardPlayer + 1）可以吃
-        // 碰/槓/胡：所有其他玩家都可以
-        
-        const nextPlayer = (discardPlayer + 1) % 4;
-        
-        if (nextPlayer === 0) {
-            // 檢查人類玩家
-            const canChi = this.state.canChi(0, tile);
-            const canPeng = this.state.canPeng(0, tile);
-            const canKang = this.state.canKang(0, tile);
-            const canHu = this.state.canHu(0, tile);
-            
-            if (canChi || canPeng || canKang || canHu) {
-                const actions = [];
-                if (canChi) actions.push('chi');
-                if (canPeng) actions.push('peng');
-                if (canKang) actions.push('kang');
-                if (canHu) actions.push('hu');
-                actions.push('pass');
-                this.showActions(actions);
-                return;
-            }
-        } else {
-            // AI 玩家
-            const ai = this.ai[nextPlayer];
-            
-            // AI 檢查吃（只限上家）
-            if (nextPlayer === (discardPlayer + 1) % 4 && 
-                ai.shouldChi(tile, this.state) && 
-                this.state.canChi(nextPlayer, tile)) {
-                setTimeout(() => {
-                    this.aiChi(nextPlayer, tile);
-                }, 500);
-                return;
-            }
-            
-            // AI 檢查碰
-            if (ai.shouldPeng(tile, this.state) && this.state.canPeng(nextPlayer, tile)) {
-                setTimeout(() => {
-                    this.aiPeng(nextPlayer, tile);
-                }, 500);
-                return;
-            }
+        this.claimQueue = [];
+        this.claimContext = null;
+
+        // 下家 → 對家 → 上家（依序 = 碰的優先序）
+        const order = [1, 2, 3].map(i => (discardPlayer + i) % 4);
+        const upper = (discardPlayer + 1) % 4;   // 只有上家可以吃
+
+        // 收集所有索賠（真人 + AI），依 tier 排序
+        const all = [];
+        const add = (player, type, tier) => all.push({ player, type, tier });
+
+        // tier 1：胡（任何家）
+        if (this.state.canHu(0, tile)) add(0, 'hu', 1);
+        for (const p of order) {
+            if (this.state.canHu(p, tile)) add(p, 'hu', 1);
         }
-        
-        // 繼續下個玩家
-        this.state.currentPlayer = (discardPlayer + 1) % 4;
-        this.startTurn();
+        // tier 2：碰 / 槓
+        if (this.state.canKang(0, tile)) add(0, 'kang', 2);
+        else if (this.state.canPeng(0, tile)) add(0, 'peng', 2);
+        for (const p of order) {
+            if (this.state.canKang(p, tile)) add(p, 'kang', 2);
+            else if (this.state.canPeng(p, tile)) add(p, 'peng', 2);
+        }
+        // tier 3：吃（只有上家）
+        if (upper === 0 && this.state.canChi(0, tile)) add(0, 'chi', 3);
+        if (this.state.canChi(upper, tile)) add(upper, 'chi', 3);
+
+        // 排序：tier 小優先；同 tier 依 order（真人在前）
+        const rank = (p) => (p === 0 ? -1 : order.indexOf(p));
+        all.sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : rank(a.player) - rank(b.player)));
+
+        this.claimLog = all.map(c => `${c.player}:${c.type}:t${c.tier}`);
+
+        // 真人能做的動作（全部列出來給玩家選）
+        const humanActions = [];
+        for (const c of all) {
+            if (c.player !== 0) continue;
+            if (!humanActions.includes(c.type)) humanActions.push(c.type);
+        }
+
+        // 先問真人
+        if (humanActions.length > 0) {
+            this.claimContext = 'human';
+            // 記錄這是「別人打出的牌」引起的索賠（明槓/胡牌要靠這個判斷）
+            this.claimFromDiscard = true;
+            humanActions.push('pass');
+            this.showActions(humanActions);
+            return;
+        }
+
+        // AI 的索賠排進佇列
+        this.claimQueue = all.filter(c => c.player !== 0);
+        this.processNextClaim();
+    }
+
+    /** 依序處理 AI 索賠佇列；佇列空了就換下一位出牌 */
+    processNextClaim() {
+        if (this.gameOver) return;
+        if (!this.claimQueue || this.claimQueue.length === 0) {
+            this.state.currentPlayer = (this.state.lastDiscardPlayer + 1) % 4;
+            this.startTurn();
+            return;
+        }
+
+        const claim = this.claimQueue.shift();
+        this.currentClaim = claim;
+
+        // AI：依手牌判斷要不要接
+        const ai = this.ai[claim.player];
+        const tile = this.state.lastDiscard;
+        let accept = false;
+        if (claim.type === 'hu') accept = true;
+        else if (claim.type === 'peng') accept = ai.shouldPeng(tile, this.state);
+        else if (claim.type === 'chi') accept = ai.shouldChi(tile, this.state);
+        else if (claim.type === 'kang') accept = ai.shouldKang(tile, this.state);
+
+        if (accept) {
+            setTimeout(() => this.applyAiClaim(claim), 500);
+        } else {
+            this.processNextClaim();
+        }
+    }
+
+    /** AI 接受索賠後的處理 */
+    applyAiClaim(claim) {
+        const tile = this.state.lastDiscard;
+        // 有人接了這張牌 → 其他人的索賠全部作廢
+        this.claimQueue = [];
+        this.claimContext = null;
+        this.currentClaim = null;
+
+        if (claim.type === 'hu') {
+            this.state.claimForWin(tile);       // 被胡的牌移到勝利牌（不是消失）
+            this.showMessage(`玩家 ${claim.player + 1} 胡牌！`);
+            this.speak('ai', 'hu', claim.player);
+            this.sound.playHu();
+            this.endGame(`玩家 ${claim.player + 1} 獲勝`, claim.player);
+            return;
+        }
+        if (claim.type === 'peng') { this.aiPeng(claim.player, tile); return; }
+        if (claim.type === 'chi') { this.aiChi(claim.player, tile); return; }
+        if (claim.type === 'kang') { this.aiKang(claim.player, tile); return; }
     }
     
     onTileClick(tileIndex) {
         if (!this.isPlayerTurn) return;
+        if (this.gameOver) return;
         
         // 打出牌
         this.state.discardTile(0, tileIndex);
@@ -858,6 +1445,7 @@ class MahjongGame {
         
         // 播放打牌聲音
         this.sound.playDiscard();
+        this.speak('you', 'draw', 0);
         
         // 結束玩家回合，檢查其他玩家的 claim
         this.isPlayerTurn = false;
@@ -888,8 +1476,14 @@ class MahjongGame {
     
     playerPeng() {
         this.hideActions();
+        this.claimFromDiscard = false;
+        this.currentClaim = null;
+        this.claimContext = null;
+        this.claimQueue = [];          // 真人接了 → 其他人的索賠作廢
         // 播放碰牌聲音
         this.sound.playPeng();
+        this.speak('you', 'peng', 0);
+        this.scores[0] += 1;              // 碰加台
         
         // 從手牌移除 2 張相同的牌，記錄副露
         const tile = this.state.lastDiscard;
@@ -909,6 +1503,7 @@ class MahjongGame {
                 removedTiles.unshift(hand.splice(tileIndices[i], 1)[0]);
             }
             this.state.melds[0].push({ type: 'peng', tiles: [...removedTiles, tile] });
+            this.state.claimDiscard(tile);  // 被碰掉的牌要從棄牌堆移除
             this.updateMelds();
         }
         
@@ -923,56 +1518,119 @@ class MahjongGame {
     
     playerHu() {
         this.hideActions();
+        const fromDiscard = this.claimContext === 'human' && this.claimFromDiscard;
+        this.claimFromDiscard = false;
+        // 吃別人打出的牌 → 被胡的牌移到勝利牌；自摸則不動
+        if (fromDiscard) this.state.claimForWin(this.state.lastDiscard);
+        this.currentClaim = null;
+        this.claimContext = null;
+        this.claimQueue = [];
         // 播放胡牌聲音
         this.sound.playHu();
-        this.endGame('你胡牌了！🎉');
+        this.speak('you', 'hu', 0);
+        this.scores[0] += 2;              // 胡牌加台
+        this.endGame('你胡牌了！🎉', 0);
     }
     
     playerPass() {
         this.hideActions();
-        this.state.currentPlayer = (this.state.lastDiscardPlayer + 1) % 4;
-        this.startTurn();
+        this.claimFromDiscard = false;
+        // 索賠情境 → 放棄真人權利，讓 AI 接
+        if (this.claimContext === 'human') {
+            this.claimContext = null;
+            this.currentClaim = null;
+            this.processNextClaim();
+            return;
+        }
+        // 沒有索賠（自摸槓的放棄）→ 留在自己回合，等玩家點牌打出
+        this.isPlayerTurn = true;
     }
     
     playerKang() {
         this.hideActions();
-        // 播放槓牌聲音（使用碰牌聲音）
-        this.sound.playPeng();
-        
-        // 從手牌移除 4 張相同的牌，記錄副露
+        // 先記錄是不是「別人打出的第 4 張」（明槓）——不能事後才判斷，
+        // 因為 state.lastDiscard 可能是上一輪的舊棄牌
+        const wasClaim = this.claimContext === 'human' && this.claimFromDiscard;
+        const claimTile = this.state.lastDiscard;
+        this.currentClaim = null;
+        this.claimContext = null;
+        this.claimQueue = [];
+        this.claimFromDiscard = false;
+        // 播放槓牌聲音
+        this.sound.playKang();
+        this.speakSpecial('kong');
+        this.scores[0] += 2;              // 槓加台
+
         const hand = this.state.players[0];
-        const counts = {};
-        hand.forEach((t, idx) => {
-            const key = `${t.suit}_${t.num}`;
-            if (!counts[key]) counts[key] = [];
-            counts[key].push(idx);
-        });
-        
-        // 找到 4 張相同的牌
-        for (let [key, indices] of Object.entries(counts)) {
-            if (indices.length === 4) {
-                // 從後往前移除，避免索引錯亂
-                const removedTiles = [];
-                for (let i = indices.length - 1; i >= 0; i--) {
-                    removedTiles.unshift(hand.splice(indices[i], 1)[0]);
+        const isOpenKong = wasClaim && claimTile &&
+            hand.filter(t => t.suit === claimTile.suit &&
+                            t.num === claimTile.num).length === 3;
+
+        if (isOpenKong) {
+            // 明槓：手上 3 張 + 別人打出的第 4 張
+            const removed = [];
+            for (let i = hand.length - 1; i >= 0; i--) {
+                if (hand[i].suit === this.state.lastDiscard.suit &&
+                    hand[i].num === this.state.lastDiscard.num) {
+                    removed.unshift(hand.splice(i, 1)[0]);
+                    if (removed.length === 3) break;
                 }
-                this.state.melds[0].push({ type: 'kang', tiles: removedTiles });
-                this.updateMelds();
-                break;
+            }
+            this.state.melds[0].push({ type: 'kang', tiles: [...removed, claimTile] });
+            this.state.claimDiscard(claimTile);   // 明槓的牌要從棄牌堆移除
+        } else {
+            // 暗槓：手上 4 張相同
+            const counts = {};
+            hand.forEach((t, idx) => {
+                const key = `${t.suit}_${t.num}`;
+                if (!counts[key]) counts[key] = [];
+                counts[key].push(idx);
+            });
+            for (const [key, indices] of Object.entries(counts)) {
+                if (indices.length === 4) {
+                    const removedTiles = [];
+                    for (let i = indices.length - 1; i >= 0; i--) {
+                        removedTiles.unshift(hand.splice(indices[i], 1)[0]);
+                    }
+                    this.state.melds[0].push({ type: 'kang', tiles: removedTiles });
+                    break;
+                }
             }
         }
-        
+
+        this.updateMelds();
+
+        // 槓後補牌（從死牌端摸），摸到花牌要繼續補
+        const rep = this.state.drawReplacement(0);
+        if (rep) {
+            if (this.state.lastFlowerCount) {
+                this.scores[0] += this.state.lastFlowerCount;
+                this.showMessage(`補到 ${this.state.lastFlowerCount} 張花牌！`);
+            }
+        } else {
+            this.showMessage('牌堆已空，無法補牌');
+        }
+
+        this.state.sortHand(0);
         this.renderer.updateHand(0, this.state.players[0]);
         this.updateUI();
-        
-        // 槓牌後補充一張牌（從牌堆尾補牌）
-        this.playerDraw();
+
+        // 槓完換自己打牌（不摸新牌）
+        this.isPlayerTurn = true;
+        this.state.currentPlayer = 0;
+        document.getElementById('turnText').textContent = '你的回合';
     }
     
     // 玩家吃牌
     playerChi() {
         this.hideActions();
+        this.claimFromDiscard = false;
+        this.currentClaim = null;
+        this.claimContext = null;
+        this.claimQueue = [];          // 真人接了 → 其他人的索賠作廢
         this.sound.playChi();
+        this.speak('you', 'chi', 0);
+        this.scores[0] += 1;              // 吃加台
         
         const tile = this.state.lastDiscard;
         const options = this.state.getChiOptions(0, tile);
@@ -998,6 +1656,7 @@ class MahjongGame {
         
         // 記錄副露
         this.state.melds[0].push({ type: 'chi', tiles: chiTiles });
+        this.state.claimDiscard(tile);      // 被吃掉的牌要從棄牌堆移除
         this.updateMelds();
         
         this.renderer.updateHand(0, hand);
@@ -1029,10 +1688,13 @@ class MahjongGame {
         
         // 記錄副露
         this.state.melds[playerIndex].push({ type: 'chi', tiles: chiTiles });
+        this.state.claimDiscard(tile);      // 被吃掉的牌要從棄牌堆移除
         this.updateMelds();
         
         this.sound.playChi();
         this.showMessage(`玩家 ${playerIndex + 1} 吃牌！`);
+        this.speak('ai', 'chi', playerIndex);
+        this.scores[playerIndex] += 1;
         
         // AI 吃牌後需要打牌
         setTimeout(() => {
@@ -1042,6 +1704,46 @@ class MahjongGame {
         }, 500);
     }
     
+    // AI 槓（明槓：手上 3 張 + 別人打出的第 4 張）
+    aiKang(playerIndex, tile) {
+        const hand = this.state.players[playerIndex];
+        const removed = [];
+        for (let i = hand.length - 1; i >= 0; i--) {
+            if (hand[i].suit === tile.suit && hand[i].num === tile.num) {
+                removed.unshift(hand.splice(i, 1)[0]);
+                if (removed.length === 3) break;
+            }
+        }
+        if (removed.length < 3) {
+            // 手牌不夠 3 張就放棄，換下一位
+            removed.forEach(t => hand.push(t));
+            this.processNextClaim();
+            return;
+        }
+
+        this.state.melds[playerIndex].push({ type: 'kang', tiles: [...removed, tile] });
+        this.state.claimDiscard(tile);      // 被槓掉的牌要從棄牌堆移除
+        this.updateMelds();
+        this.sound.playKang();
+        this.showMessage(`玩家 ${playerIndex + 1} 槓牌！`);
+        this.speak('ai', 'peng', playerIndex);
+        this.scores[playerIndex] += 2;
+
+        // 槓後補牌
+        const rep = this.state.drawReplacement(playerIndex);
+        if (rep && this.state.lastFlowerCount) {
+            this.scores[playerIndex] += this.state.lastFlowerCount;
+        }
+
+        // 槓完換自己打牌
+        setTimeout(() => {
+            const discardIndex = this.ai[playerIndex].chooseDiscard(this.state);
+            this.state.discardTile(playerIndex, discardIndex);
+            this.sound.playDiscard();
+            this.checkClaims(this.state.lastDiscard, playerIndex);
+        }, 500);
+    }
+
     // AI 碰牌
     aiPeng(playerIndex, tile) {
         const hand = this.state.players[playerIndex];
@@ -1055,17 +1757,25 @@ class MahjongGame {
         }
         
         if (tileIndices.length >= 2) {
-            const removedTiles = tileIndices.map(idx => hand.splice(idx, 1)[0]);
+            // 必須由後往前移除，否則移除第一張後索引位移、第二張會移除錯的牌
+            // （原 bug：實際只少 1 張牌，卻塞 3 張進副露 → 牌數多算 +1，且 meld 混入 undefined）
+            const removedTiles = [];
+            for (let i = tileIndices.length - 1; i >= 0; i--) {
+                removedTiles.unshift(hand.splice(tileIndices[i], 1)[0]);
+            }
             removedTiles.push(tile);
             
             this.state.melds[playerIndex].push({
                 type: 'peng',
                 tiles: removedTiles
             });
+            this.state.claimDiscard(tile);  // 被碰掉的牌要從棄牌堆移除
             
             this.updateMelds();
             this.sound.playPeng();
             this.showMessage(`玩家 ${playerIndex + 1} 碰牌！`);
+            this.speak('ai', 'peng', playerIndex);
+            this.scores[playerIndex] += 1;
             
             // AI 碰牌後需要打牌
             setTimeout(() => {
@@ -1078,7 +1788,7 @@ class MahjongGame {
     
     updateUI() {
         document.getElementById('wallCount').textContent = this.state.wall.length;
-        document.getElementById('score').textContent = '0';
+        document.getElementById('score').textContent = String(this.scores[0]);
         
         // 更新聽牌提示
         this.updateTingDisplay();
@@ -1092,9 +1802,10 @@ class MahjongGame {
         const tingDiv = document.getElementById('tingDisplay');
         if (!tingDiv) return;
         
-        // 檢查玩家是否聽牌（13 張或 3n+1 張時）
+        // 檢查玩家是否聽牌（16 張麻將：打出後手牌 = 16 - 3*副露數 張）
         const hand = this.state.players[0];
-        if (hand.length % 3 !== 1) {
+        const meldCount = this.state.melds[0].length;
+        if (hand.length !== 16 - meldCount * 3) {
             tingDiv.innerHTML = '';
             return;
         }
@@ -1176,9 +1887,56 @@ class MahjongGame {
         }, 2000);
     }
     
-    endGame(message) {
+    endGame(message, winner = -1) {
+        if (this.gameOver) return;
+        this.gameOver = true;
         this.showMessage(message);
         this.isPlayerTurn = false;
+        
+        // 贏家 / 輸家的台詞
+        if (winner === 0) this.speak('you', 'win', 0);
+        else if (winner > 0) this.speak('ai', 'win', winner);
+        else this.speakSpecial('exhaustive');
+        if (winner === 0) this.sound.playHu();
+        else if (winner > 0) this.sound.playHu();
+        else this.sound.playLose();
+        
+        // 結算面板
+        const panel = document.getElementById('endPanel');
+        const title = document.getElementById('endTitle');
+        const sub = document.getElementById('endSub');
+        const scores = document.getElementById('endScores');
+        if (panel) {
+            title.textContent = message;
+            sub.textContent = winner === 0 ? '你贏了這局！' 
+                          : (winner > 0 ? `玩家 ${winner + 1} 贏了這局` : '本局和局');
+            let html = '';
+            const names = ['你', '南家', '西家', '北家'];
+            this.scores.forEach((s, i) => {
+                html += `<div>${names[i]}：${s} 台${i === winner ? ' 🏆' : ''}</div>`;
+            });
+            scores.innerHTML = html;
+            panel.classList.add('show');
+        }
+    }
+    
+    /** 重新開始一局 */
+    restart() {
+        const panel = document.getElementById('endPanel');
+        if (panel) panel.classList.remove('show');
+        this.hideActions();
+        this.gameOver = false;
+        this.scores = [0, 0, 0, 0];
+        this.state = new GameState();
+        this.state.initWall();
+        this.state.deal();
+        this.state.currentPlayer = 0;
+        this.isPlayerTurn = true;
+        this.updateUI();
+        this.updateMelds();
+        this.renderer.updateHand(0, this.state.players[0]);
+        document.getElementById('turnText').textContent = '你的回合';
+        this.speakSpecial('start');
     }
     
     animate() {
@@ -1190,4 +1948,16 @@ class MahjongGame {
 // ==================== 啟動遊戲 ====================
 window.addEventListener('DOMContentLoaded', () => {
     window.game = new MahjongGame();
+    // 背景音樂：瀏覽器要求使用者手勢才能播聲音，所以第一次點擊/觸控才啟動
+    const startMusic = () => {
+        if (window.game) window.game.sound.startBgm();
+        window.removeEventListener('pointerdown', startMusic);
+        window.removeEventListener('touchstart', startMusic);
+    };
+
+    window.addEventListener('pointerdown', startMusic);
+    window.addEventListener('touchstart', startMusic, { passive: false });
+    // 重新開始按鈕
+    const rb = document.getElementById('btnRestart');
+    if (rb) rb.onclick = () => window.game.restart();
 });
