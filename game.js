@@ -184,9 +184,12 @@ class GameState {
     deal() {
         for (let i = 0; i < 4; i++) {
             this.players[i] = [];
-            // 發牌時處理花牌：花牌不佔手牌位置
+            // 莊家（player 0）發 17 張，其他玩家發 16 張
+            const handSize = (i === 0) ? CONFIG.HAND_SIZE + 1 : CONFIG.HAND_SIZE;
             let dealt = 0;
-            while (dealt < CONFIG.HAND_SIZE && this.wall.length > 0) {
+            
+            // 發牌時處理花牌：花牌不佔手牌位置
+            while (dealt < handSize && this.wall.length > 0) {
                 let tile = this.wall.pop();
                 // 如果是花牌，跳過（不加入手牌），繼續抽下一張
                 if (tile.suit === 'HUA') {
