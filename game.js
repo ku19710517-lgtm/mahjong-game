@@ -640,7 +640,10 @@ class MahjongGame {
         this.updateMelds();
         this.renderer.updateHand(0, this.state.players[0]);
         
-        this.startTurn();
+        // 莊家開局已有 17 張，直接進入打牌階段，不摸牌
+        this.isPlayerTurn = true;
+        document.getElementById('turnText').textContent = '你的回合';
+        
         this.animate();
     }
     
