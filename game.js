@@ -224,8 +224,11 @@ class GameState {
         return tile;
     }
     
+    // 檢查是否可以吃（只限上家）
     canChi(playerIndex, tile) {
-        if (tile.suit === 'FENG' || tile.suit === 'SANYUAN') return false;
+        // 只能吃上家的牌（playerIndex - 1）
+        if (tile.suit === 'FENG' || tile.suit === 'SANYUAN' || tile.suit === 'HUA') return false;
+        
         const hand = this.players[playerIndex];
         const sameSuit = hand.filter(t => t.suit === tile.suit);
         const nums = sameSuit.map(t => t.num);
@@ -243,6 +246,74 @@ class GameState {
             }
         }
         return false;
+    }
+    
+    // 取得所有可以吃的組合
+    getChiOptions(playerIndex, tile) {
+        if (tile.suit === 'FENG' || tile.suit === 'SANYUAN' || tile.suit === 'HUA') return [];
+        
+        const hand = this.players[playerIndex];
+        const options = [];
+        
+        const patterns = [
+            [tile.num - 2, tile.num - 1],
+            [tile.num - 1, tile.num + 1],
+            [tile.num + 1, tile.num + 2]
+        ];
+        
+        for (let [a, b] of patterns) {
+            if (a >= 1 && b <= 9) {
+                const tileA = hand.find(t => t.suit === tile.suit && t.num === a);
+                const tileB = hand.find(t => t.suit === tile.suit && t.num === b);
+                if (tileA && tileB) {
+                    options.push([tileA, tileB, tile]);
+                }
+            }
+        }
+        
+        return options;
+    }
+    
+    // 聽牌檢查：計算還差哪些牌可以胡
+    getTingTiles(playerIndex) {
+        const hand = this.players[playerIndex];
+        if (hand.length % 3 !== 1) return []; // 必須是 3n+1 張（摸牌後）
+        
+        const tingTiles = [];
+        const suits = ['WAN', 'TONG', 'TIAO'];
+        const fengNames = ['東', '南', '西', '北'];
+        const sanyuanNames = ['中', '發', '白'];
+        
+        // 檢查萬筒條（1-9）
+        for (let suit of suits) {
+            for (let num = 1; num <= 9; num++) {
+                const testTile = { suit, num };
+                const testHand = [...hand, testTile];
+                if (this.checkWin(testHand)) {
+                    tingTiles.push(testTile);
+                }
+            }
+        }
+        
+        // 檢查風牌
+        for (let num = 1; num <= 4; num++) {
+            const testTile = { suit: 'FENG', num };
+            const testHand = [...hand, testTile];
+            if (this.checkWin(testHand)) {
+                tingTiles.push(testTile);
+            }
+        }
+        
+        // 檢查三元牌
+        for (let num = 1; num <= 3; num++) {
+            const testTile = { suit: 'SANYUAN', num };
+            const testHand = [...hand, testTile];
+            if (this.checkWin(testHand)) {
+                tingTiles.push(testTile);
+            }
+        }
+        
+        return tingTiles;
     }
     
     canPeng(playerIndex, tile) {
@@ -716,17 +787,22 @@ class MahjongGame {
     }
     
     checkClaims(tile, discardPlayer) {
-        // 簡化：只檢查下一家是否可以碰、槓或胡
+        // 檢查所有其他玩家是否可以吃碰槓胡
+        // 吃：只有上家（discardPlayer + 1）可以吃
+        // 碰/槓/胡：所有其他玩家都可以
+        
         const nextPlayer = (discardPlayer + 1) % 4;
         
         if (nextPlayer === 0) {
             // 檢查人類玩家
+            const canChi = this.state.canChi(0, tile);
             const canPeng = this.state.canPeng(0, tile);
             const canKang = this.state.canKang(0, tile);
             const canHu = this.state.canHu(0, tile);
             
-            if (canPeng || canKang || canHu) {
+            if (canChi || canPeng || canKang || canHu) {
                 const actions = [];
+                if (canChi) actions.push('chi');
                 if (canPeng) actions.push('peng');
                 if (canKang) actions.push('kang');
                 if (canHu) actions.push('hu');
@@ -737,41 +813,21 @@ class MahjongGame {
         } else {
             // AI 玩家
             const ai = this.ai[nextPlayer];
-            if (ai.shouldPeng(tile, this.state) && this.state.canPeng(nextPlayer, tile)) {
-                // AI 碰牌 - 記錄副露
+            
+            // AI 檢查吃（只限上家）
+            if (nextPlayer === (discardPlayer + 1) % 4 && 
+                ai.shouldChi(tile, this.state) && 
+                this.state.canChi(nextPlayer, tile)) {
                 setTimeout(() => {
-                    // 從手牌中移除 2 張相同的牌
-                    const hand = this.state.players[nextPlayer];
-                    const tileIndices = [];
-                    for (let i = 0; i < hand.length; i++) {
-                        if (hand[i].suit === tile.suit && hand[i].num === tile.num) {
-                            tileIndices.push(i);
-                            if (tileIndices.length >= 2) break;
-                        }
-                    }
-                    
-                    // 移除並記錄副露
-                    const removedTiles = tileIndices.map(idx => hand.splice(idx, 1)[0]);
-                    removedTiles.push(tile); // 加入打出的牌
-                    
-                    this.state.melds[nextPlayer].push({
-                        type: 'peng',
-                        tiles: removedTiles
-                    });
-                    
-                    // 更新副露顯示
-                    this.updateMelds();
-                    
-                    // 播放碰牌聲音
-                    this.sound.playPeng();
-                    
-                    // 更新手牌顯示（如果是人類玩家）
-                    if (nextPlayer === 0) {
-                        this.renderer.updateHand(0, this.state.players[0]);
-                    }
-                    
-                    this.state.currentPlayer = nextPlayer;
-                    this.startTurn();
+                    this.aiChi(nextPlayer, tile);
+                }, 500);
+                return;
+            }
+            
+            // AI 檢查碰
+            if (ai.shouldPeng(tile, this.state) && this.state.canPeng(nextPlayer, tile)) {
+                setTimeout(() => {
+                    this.aiPeng(nextPlayer, tile);
                 }, 500);
                 return;
             }
@@ -813,6 +869,7 @@ class MahjongGame {
         document.getElementById('btnHu').disabled = !actions.includes('hu');
         
         // 綁定事件
+        document.getElementById('btnChi').onclick = () => this.playerChi();
         document.getElementById('btnPeng').onclick = () => this.playerPeng();
         document.getElementById('btnKang').onclick = () => this.playerKang();
         document.getElementById('btnHu').onclick = () => this.playerHu();
@@ -906,9 +963,202 @@ class MahjongGame {
         this.playerDraw();
     }
     
+    // 玩家吃牌
+    playerChi() {
+        this.hideActions();
+        this.sound.playChi();
+        
+        const tile = this.state.lastDiscard;
+        const options = this.state.getChiOptions(0, tile);
+        
+        if (options.length === 0) {
+            this.showMessage('無法吃牌');
+            return;
+        }
+        
+        // 簡化：如果有多个选项，选择第一个
+        const chiTiles = options[0];
+        const hand = this.state.players[0];
+        
+        // 從手牌移除組成的兩張牌
+        chiTiles.forEach(t => {
+            if (t !== tile) {  // 不移除打出的牌
+                const idx = hand.findIndex(h => h.suit === t.suit && h.num === t.num);
+                if (idx !== -1) {
+                    hand.splice(idx, 1);
+                }
+            }
+        });
+        
+        // 記錄副露
+        this.state.melds[0].push({ type: 'chi', tiles: chiTiles });
+        this.updateMelds();
+        
+        this.renderer.updateHand(0, hand);
+        this.updateUI();
+        
+        // 吃牌後直接打牌（玩家點擊出牌）
+        this.isPlayerTurn = true;
+        this.state.currentPlayer = 0;
+        document.getElementById('turnText').textContent = '你的回合';
+    }
+    
+    // AI 吃牌
+    aiChi(playerIndex, tile) {
+        const options = this.state.getChiOptions(playerIndex, tile);
+        if (options.length === 0) return;
+        
+        const chiTiles = options[0];
+        const hand = this.state.players[playerIndex];
+        
+        // 從手牌移除組成的兩張牌
+        chiTiles.forEach(t => {
+            if (t !== tile) {
+                const idx = hand.findIndex(h => h.suit === t.suit && h.num === t.num);
+                if (idx !== -1) {
+                    hand.splice(idx, 1);
+                }
+            }
+        });
+        
+        // 記錄副露
+        this.state.melds[playerIndex].push({ type: 'chi', tiles: chiTiles });
+        this.updateMelds();
+        
+        this.sound.playChi();
+        this.showMessage(`玩家 ${playerIndex + 1} 吃牌！`);
+        
+        // AI 吃牌後需要打牌
+        setTimeout(() => {
+            const discardIndex = this.ai[playerIndex].chooseDiscard(this.state);
+            this.state.discardTile(playerIndex, discardIndex);
+            this.checkClaims(this.state.lastDiscard, playerIndex);
+        }, 500);
+    }
+    
+    // AI 碰牌
+    aiPeng(playerIndex, tile) {
+        const hand = this.state.players[playerIndex];
+        const tileIndices = [];
+        
+        for (let i = 0; i < hand.length; i++) {
+            if (hand[i].suit === tile.suit && hand[i].num === tile.num) {
+                tileIndices.push(i);
+                if (tileIndices.length >= 2) break;
+            }
+        }
+        
+        if (tileIndices.length >= 2) {
+            const removedTiles = tileIndices.map(idx => hand.splice(idx, 1)[0]);
+            removedTiles.push(tile);
+            
+            this.state.melds[playerIndex].push({
+                type: 'peng',
+                tiles: removedTiles
+            });
+            
+            this.updateMelds();
+            this.sound.playPeng();
+            this.showMessage(`玩家 ${playerIndex + 1} 碰牌！`);
+            
+            // AI 碰牌後需要打牌
+            setTimeout(() => {
+                const discardIndex = this.ai[playerIndex].chooseDiscard(this.state);
+                this.state.discardTile(playerIndex, discardIndex);
+                this.checkClaims(this.state.lastDiscard, playerIndex);
+            }, 500);
+        }
+    }
+    
     updateUI() {
         document.getElementById('wallCount').textContent = this.state.wall.length;
         document.getElementById('score').textContent = '0';
+        
+        // 更新聽牌提示
+        this.updateTingDisplay();
+        
+        // 更新棄牌顯示
+        this.updateDiscards();
+    }
+    
+    // 更新聽牌顯示
+    updateTingDisplay() {
+        const tingDiv = document.getElementById('tingDisplay');
+        if (!tingDiv) return;
+        
+        // 檢查玩家是否聽牌（13 張或 3n+1 張時）
+        const hand = this.state.players[0];
+        if (hand.length % 3 !== 1) {
+            tingDiv.innerHTML = '';
+            return;
+        }
+        
+        const tingTiles = this.state.getTingTiles(0);
+        if (tingTiles.length === 0) {
+            tingDiv.innerHTML = '';
+            return;
+        }
+        
+        let html = '<div class="ting-label">聽牌：</div>';
+        tingTiles.forEach(tile => {
+            let symbol = '';
+            if (tile.suit === 'WAN' || tile.suit === 'TONG' || tile.suit === 'TIAO') {
+                symbol = tile.num + TILE_TYPES[tile.suit].symbol;
+            } else if (tile.suit === 'FENG') {
+                const fengNames = ['東', '南', '西', '北'];
+                symbol = fengNames[tile.num - 1];
+            } else if (tile.suit === 'SANYUAN') {
+                const sanyuanNames = ['中', '發', '白'];
+                symbol = sanyuanNames[tile.num - 1];
+            }
+            html += `<span class="ting-tile">${symbol}</span>`;
+        });
+        
+        tingDiv.innerHTML = html;
+    }
+    
+    // 更新棄牌顯示
+    updateDiscards() {
+        const discardsDiv = document.getElementById('discards');
+        if (!discardsDiv) return;
+        
+        discardsDiv.innerHTML = '';
+        
+        // 顯示 4 個玩家的棄牌（簡化版：只顯示最近 5 張）
+        for (let i = 0; i < 4; i++) {
+            const playerDiscards = this.state.discards[i];
+            if (playerDiscards.length === 0) continue;
+            
+            const recentDiscards = playerDiscards.slice(-5);
+            const playerLabel = document.createElement('div');
+            playerLabel.className = 'discard-player-label';
+            playerLabel.textContent = i === 0 ? '你' : `玩家${i + 1}`;
+            discardsDiv.appendChild(playerLabel);
+            
+            const discardRow = document.createElement('div');
+            discardRow.className = 'discard-row';
+            
+            recentDiscards.forEach(tile => {
+                const tileEl = document.createElement('div');
+                tileEl.className = 'discard-tile';
+                
+                let symbol = '';
+                if (tile.suit === 'WAN' || tile.suit === 'TONG' || tile.suit === 'TIAO') {
+                    symbol = tile.num + TILE_TYPES[tile.suit].symbol;
+                } else if (tile.suit === 'FENG') {
+                    const fengNames = ['東', '南', '西', '北'];
+                    symbol = fengNames[tile.num - 1];
+                } else if (tile.suit === 'SANYUAN') {
+                    const sanyuanNames = ['中', '發', '白'];
+                    symbol = sanyuanNames[tile.num - 1];
+                }
+                
+                tileEl.textContent = symbol;
+                discardRow.appendChild(tileEl);
+            });
+            
+            discardsDiv.appendChild(discardRow);
+        }
     }
     
     showMessage(text) {
