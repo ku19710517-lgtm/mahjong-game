@@ -12,7 +12,7 @@ const errors = [];
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', e => errors.push('pageerror: ' + e.message));
 
-await page.goto((process.argv[3] || 'http://127.0.0.1:8794/') + '?cb=' + Date.now(), { waitUntil: 'networkidle' });
+await page.goto((process.env.MJ_URL || 'http://127.0.0.1:8794/') + '?cb=' + Date.now(), { waitUntil: 'networkidle' });
 await page.waitForTimeout(1000);
 
 let ok = 0, bad = 0;

@@ -11,7 +11,7 @@ const errors = [];
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', e => errors.push('pageerror: ' + e.message));
 
-await page.goto((process.argv[2] || 'http://127.0.0.1:8794/') + '?cb=' + Date.now(), { waitUntil: 'networkidle' });
+await page.goto((process.env.MJ_URL || 'http://127.0.0.1:8794/') + '?cb=' + Date.now(), { waitUntil: 'networkidle' });
 await page.waitForTimeout(1200);
 
 // 安裝自動出牌機器人：直接在頁面內定時驅動真人回合

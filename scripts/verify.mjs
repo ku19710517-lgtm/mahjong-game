@@ -5,8 +5,7 @@ const require = createRequire(import.meta.url);
 const gRoot = process.env.NPM_GLOBAL_ROOT || execSync('npm root -g').toString().trim();
 const { chromium } = require(gRoot.replace(/\\/g, '/') + '/playwright');
 
-const BASE = process.argv[2] || 'http://127.0.0.1:8794/';
-const URL = BASE + '?cb=' + Date.now();
+const URL = (process.env.MJ_URL || 'http://127.0.0.1:8794/') + '?cb=' + Date.now();
 let pass = 0, fail = 0;
 const failures = [];
 function check(name, cond, detail) {
@@ -292,8 +291,8 @@ check('底台 1 台', tai.base === 1, 'got ' + tai.base);
 check('槓 +2 台（累計 3）', tai.kang === 3, 'got ' + tai.kang);
 check('花牌 +1 台（累計 4）', tai.flowers === 4, 'got ' + tai.flowers);
 check('台種明細有文字', /底台/.test(tai.taiTextStr) && /槓/.test(tai.taiTextStr), tai.taiTextStr);
-check('門前清結算 7 台（底1+莊1+門前清3+自摸1+連莊1）', tai.menqingScore === 7, 'got ' + tai.menqingScore);
-check('連莊第1局不給三連莊（底1+莊1+門前清3+連莊1=6）', tai.lian1 === 6, 'got ' + tai.lian1);
+check('門前清結算 9 台（底1+莊1+門前清3+自摸1+自摸三家2+連莊1=9）', tai.menqingScore === 9, 'got ' + tai.menqingScore);
+check('連莊第1局不給三連莊（底1+莊1+門前清3+連莊1=6，非自摸無自摸三家）', tai.lian1 === 6, 'got ' + tai.lian1);
 check('連莊第2局仍不給三連莊（莊家Round=2）', tai.lian2 === 6, 'got ' + tai.lian2);
 check('連莊第3局才給三連莊 8 台（6+8=14）', tai.lian3 === 14, 'got ' + tai.lian3);
 check('三連莊明細有記錄', /三連莊/.test(tai.lian3Text), tai.lian3Text);
@@ -328,6 +327,113 @@ check('流局後連莊次數遞增', extra.dealerRoundAfter === 1, 'got ' + extr
 check('0 台的台種（吃/碰）不顯示', extra.zeroTaiText === '無台', extra.zeroTaiText);
 check('有台時才顯示明細', /底台/.test(extra.withTaiText), extra.withTaiText);
 
+// ---------- 6c. 進階牌型 / 詐胡 / 莊家輪替 / 放炮 ----------
+console.log('\n[6c] 進階牌型 · 詐胡攔截 · 莊家輪替 · 放炮');
+const adv = await page.evaluate(() => {
+  const g = window.game;
+  const st = g.state;
+  const T = (suit, num) => ({ suit, num, id: `${suit}_${num}_x` });
+  const r = {};
+  const reset = (melds = []) => {
+    st.players = [[], [], [], []];
+    st.melds = [melds[0] || [], melds[1] || [], melds[2] || [], melds[3] || []];
+    g.scores = [0, 0, 0, 0];
+    g.taiDetails = [{}, {}, {}, {}];
+  };
+
+  // 大三元 / 大四喜
+  reset();
+  st.players[0] = [T('SANYUAN',1),T('SANYUAN',1),T('SANYUAN',1),
+                   T('SANYUAN',2),T('SANYUAN',2),T('SANYUAN',2),
+                   T('SANYUAN',3),T('SANYUAN',3),T('SANYUAN',3),
+                   T('WAN',1),T('WAN',2),T('WAN',3),T('WAN',4),T('WAN',5),T('WAN',6),T('WAN',7)];
+  r.dragonCount = st.analyzeHand(0).dragonCount;
+  reset();
+  st.players[0] = [T('FENG',1),T('FENG',1),T('FENG',1),T('FENG',2),T('FENG',2),T('FENG',2),
+                   T('FENG',3),T('FENG',3),T('FENG',3),T('FENG',4),T('FENG',4),T('FENG',4),
+                   T('WAN',1),T('WAN',2),T('WAN',3),T('WAN',4)];
+  r.windCount = st.analyzeHand(0).windCount;
+
+  // 七對子 / 大車 / 清碰
+  reset();
+  const pairs = [['WAN',1],['WAN',1],['WAN',2],['WAN',2],['WAN',3],['WAN',3],
+                 ['TONG',5],['TONG',5],['TONG',7],['TONG',7],['TIAO',3],['TIAO',3],
+                 ['FENG',1],['FENG',1]];
+  st.players[0] = pairs.map(([s, n]) => T(s, n));
+  r.isAllPairs = st.analyzeHand(0).isAllPairs;
+  reset();
+  st.players[0] = [T('WAN',1),T('WAN',2),T('WAN',3),T('WAN',8),T('WAN',9),T('WAN',10),
+                   T('WAN',4),T('WAN',5),T('WAN',6),T('WAN',7),T('TONG',1),T('TONG',2),
+                   T('TONG',3),T('TONG',4)];
+  r.daChe = st.analyzeHand(0).daChe;
+  reset([[{type:'peng', tiles:[T('FENG',1),T('FENG',1),T('FENG',1)]}]]);
+  st.players[0] = [T('WAN',1),T('WAN',2),T('WAN',3),T('WAN',4),T('WAN',5),T('WAN',6),
+                   T('WAN',7),T('WAN',8),T('WAN',9),T('TONG',1),T('TONG',2),T('TONG',3),T('TIAO',5)];
+  r.qingPeng = st.analyzeHand(0).qingPeng;
+
+  // 詐胡攔截
+  reset();
+  st.players[0] = [T('WAN',1),T('WAN',2),T('WAN',3),T('WAN',4),T('WAN',5),T('WAN',6),
+                   T('WAN',7),T('WAN',8),T('WAN',9),T('TONG',1),T('TONG',2),T('TONG',3),
+                   T('TONG',4),T('TONG',5),T('TONG',6),T('TIAO',1)];
+  r.validHuShape = st.canHu(0, T('TIAO',1));
+  r.validHuContent = st.isValidWinTile(0, T('TIAO',1));
+  r.fakeUnrelated = st.isValidWinTile(0, T('FENG',3));
+  reset();
+  st.players[0] = [T('WAN',1),T('WAN',2),T('WAN',3),T('WAN',4),T('WAN',5),T('WAN',6),
+                   T('WAN',7),T('WAN',8),T('WAN',9),T('TONG',1),T('TONG',2),T('TONG',3),
+                   T('TIAO',1),T('TIAO',2),T('TIAO',3),T('TIAO',9)];
+  r.fakeIncomplete = st.canHu(0, T('TIAO',4));
+
+  // 莊家輪替（用明確旗標 dealerLianZhuang）
+  g.dealerSeat = 0; g.dealer = 0; g.dealerRound = 0;
+  g.dealerLianZhuang = false; g.lastRoundStuck = false;
+  g.restart();
+  r.seatAfter1 = g.dealerSeat;                       // 沒連莊 → 換到 seat 1
+  g.dealerSeat = 1; g.dealer = 1; g.dealerRound = 1;
+  g.dealerLianZhuang = true; g.lastRoundStuck = false;
+  g.restart();
+  r.staysOnDealerWin = (g.dealerSeat === 1);         // 莊家胡牌 → 連莊不換
+  g.dealerSeat = 2; g.dealer = 2; g.dealerRound = 0;
+  g.dealerLianZhuang = true; g.lastRoundStuck = true;
+  g.restart();
+  r.staysOnDraw = (g.dealerSeat === 2);              // 流局 → 連莊不換
+
+  // 放炮
+  reset();
+  g.dealer = 1; g.dealerRound = 0;
+  g.settleWin(0, false, { paoPlayer: 1 });
+  r.paoLoser = g.scores[1];
+  r.paoText = g.taiText(1);
+  reset();
+  g.dealer = 1;
+  g.settleWin(0, true);
+  r.zimoNoPao = g.scores[1];
+  // 還原成玩家 0 當莊（避免影響後續 [7] 的測試前提）
+  g.dealerSeat = 0; g.dealer = 0; g.dealerRound = 0;
+  g.dealerLianZhuang = true;   // 連莊 → 保持玩家 0 當莊
+  g.lastRoundStuck = false;
+  g.restart();
+  r.finalSeat = g.dealerSeat;
+  return r;
+});
+check('大三元：3 個三元牌刻子', adv.dragonCount === 3, 'got ' + adv.dragonCount);
+check('大四喜：4 個風牌刻子', adv.windCount === 4, 'got ' + adv.windCount);
+check('七對子偵測', adv.isAllPairs === true, 'got ' + adv.isAllPairs);
+check('大車偵測（0-1-2 + 8-9-10）', adv.daChe === true, 'got ' + adv.daChe);
+check('清碰偵測', adv.qingPeng === true, 'got ' + adv.qingPeng);
+check('合法胡牌：形狀通過', adv.validHuShape === true, 'got ' + adv.validHuShape);
+check('合法胡牌：內容通過（湊對眼）', adv.validHuContent === true, 'got ' + adv.validHuContent);
+check('詐胡擋下：不相干的牌', adv.fakeUnrelated === false, 'got ' + adv.fakeUnrelated);
+check('詐胡擋下：牌型不完整', adv.fakeIncomplete === false, 'got ' + adv.fakeIncomplete);
+check('莊家輪替：下一局換莊', adv.seatAfter1 === 1, 'got ' + adv.seatAfter1);
+check('莊家胡牌 → 連莊不換', adv.staysOnDealerWin === true, 'got ' + adv.staysOnDealerWin);
+check('流局 → 連莊不換', adv.staysOnDraw === true, 'got ' + adv.staysOnDraw);
+check('放炮：放炮者扣台', adv.paoLoser < 0, 'got ' + adv.paoLoser);
+check('放炮：明細顯示負台', /放炮/.test(adv.paoText), adv.paoText);
+check('自摸：無人放炮扣台', adv.zimoNoPao === 0, 'got ' + adv.zimoNoPao);
+check('還原：玩家 0 回到莊家', adv.finalSeat === 0, 'got ' + adv.finalSeat);
+
 // ---------- 7. 重新開始 ----------
 console.log('\n[7] 重新開始');
 const restart = await page.evaluate(async () => {
@@ -347,17 +453,22 @@ const restart = await page.evaluate(async () => {
     flowers: st.flowers.length,
     totalTiles: st.players.reduce((a,p)=>a+p.length,0) + st.wall.length + st.flowers.length,
     playerTurn: g.isPlayerTurn,
+    dealer: g.dealer,
   };
 });
 check('結算面板已隱藏', restart.panelHidden);
 check('gameOver 已重置', restart.gameOver === false);
 check('台數已歸零', restart.scores.every(s => s === 0), JSON.stringify(restart.scores));
 check('台數明細已重置', restart.taiDetails.every(d => Object.keys(d).length === 0), JSON.stringify(restart.taiDetails));
-check('莊家 17 張 / 其他 16 張', restart.hands[0] === 17 && restart.hands[1] === 16 && restart.hands[2] === 16 && restart.hands[3] === 16, JSON.stringify(restart.hands));
+// ⚠️ 莊家會輪替 → 不能寫死玩家 0 是莊家
+check('莊家 17 張 / 其他 16 張', (() => {
+  const h = restart.hands, d = restart.dealer;
+  return h[d] === 17 && h.filter((_, i) => i !== d).every(x => x === 16);
+})(), JSON.stringify(restart.hands) + ' dealer=' + restart.dealer);
 check('牌堆剩 79 張左右（144 - 65）', restart.wall > 60 && restart.wall < 90, 'wall=' + restart.wall);
 check('牌張總數守恆（144，含花牌）', restart.totalTiles === 144, 'got ' + restart.totalTiles + ' (hand+wall+flowers)');
 check('副露已清空', restart.melds.every(m => m === 0), JSON.stringify(restart.melds));
-check('輪到玩家', restart.playerTurn === true);
+check('輪到玩家（莊家是玩家 0 時）', restart.playerTurn === (restart.dealer === 0), 'playerTurn=' + restart.playerTurn + ' dealer=' + restart.dealer);
 
 // ---------- 8. AI 邏輯 ----------
 console.log('\n[8] AI 邏輯（不再是亂吃亂碰）');

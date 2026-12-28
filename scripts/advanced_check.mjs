@@ -6,8 +6,7 @@ const require = createRequire(import.meta.url);
 const gRoot = process.env.NPM_GLOBAL_ROOT || execSync('npm root -g').toString().trim();
 const { chromium } = require(gRoot.replace(/\\/g, '/') + '/playwright');
 
-const BASE = process.argv[2] || 'http://127.0.0.1:8794/';
-const URL = BASE + '?cb=' + Date.now();
+const URL = (process.env.MJ_URL || 'http://127.0.0.1:8794/') + '?cb=' + Date.now();
 const browser = await chromium.launch({ args: ['--use-gl=angle','--use-angle=default','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errors = [];

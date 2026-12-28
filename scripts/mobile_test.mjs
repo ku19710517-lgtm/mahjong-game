@@ -1,7 +1,7 @@
 // 手機版實測：iPhone 尺寸 + 觸控點擊出牌 + 截圖
 import { createRequire } from 'module';
 
-const BASE = process.argv[2] || 'http://127.0.0.1:8794/';
+const BASE = process.env.MJ_URL || 'http://127.0.0.1:8794/';
 import { execSync } from 'child_process';
 const require = createRequire(import.meta.url);
 const gRoot = process.env.NPM_GLOBAL_ROOT || execSync('npm root -g').toString().trim();

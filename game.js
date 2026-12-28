@@ -34,6 +34,8 @@ const DIALOGUE = {
         start:    ['各位老闆，開牌了！', '今天手氣 hopefully 不錯～', '三缺一？不，四缺一！'],
         kong:     ['槓！爽！', '槓了槓了，發大財！', '四張一樣，這不槓對不起自己'],
         exhaustive:['流局啦…牌都摸完了', '沒人胡，這局算和了', '平手，誰都沒贏'],
+        tianhu:   ['天胡！！！開門就胡！', '天胡！這手牌是開過光的嗎？', '莊家今天開紅盤啊！'],
+        dihu:     ['地胡！第一張就收工！', '地胡！手氣根本是開掛的', '第一巡就胡，快拿錢快拿錢'],
     },
 };
 
@@ -407,11 +409,14 @@ class GameState {
         }
     }
     
-    deal() {
+    /**
+     * 依莊家座位發牌。莊家拿 17 張（開門多 1 張），其餘三家 16 張。
+     * @param {number} dealerIndex 莊家座位（0..3）
+     */
+    dealWithDealer(dealerIndex = 0) {
         for (let i = 0; i < 4; i++) {
             this.players[i] = [];
-            // 莊家（player 0）發 17 張，其他玩家發 16 張
-            const handSize = (i === 0) ? CONFIG.HAND_SIZE + 1 : CONFIG.HAND_SIZE;
+            const handSize = (i === dealerIndex) ? CONFIG.HAND_SIZE + 1 : CONFIG.HAND_SIZE;
             let dealt = 0;
 
             // 發牌時處理花牌：亮出但不佔手牌位置
@@ -427,6 +432,11 @@ class GameState {
             }
             this.sortHand(i);
         }
+    }
+
+    /** 預設發牌（莊家 = player 0），保持舊 API 相容 */
+    deal() {
+        this.dealWithDealer(0);
     }
     
     sortHand(playerIndex) {
@@ -507,6 +517,7 @@ class GameState {
     }
 
     discardTile(playerIndex, tileIndex) {
+        this.firstTurn = false;   // 只要有人打過牌，天胡/地胡的判定窗口就關閉
         const tile = this.players[playerIndex].splice(tileIndex, 1)[0];
         this.discards[playerIndex].push(tile);
         this.lastDiscard = tile;
@@ -636,11 +647,150 @@ class GameState {
         return count === 3;
     }
     
+    /**
+     * 分析一個玩家的完整牌型（手牌 + 副露），回傳可用的台種判定資料。
+     *
+     * @param {number} playerIndex 玩家
+     * @returns {object} {
+     *   counts:      {suit_num: count} 全部牌的張數統計
+     *   triplets:    [{suit,num}]       所有刻子（含副露的碰/槓）
+     *   winds:       [1,2,3,4]         已湊成的風牌刻子數
+     *   dragons:     [1,2,3]           已湊成的三元牌刻子數
+     *   pairs:       int               對子數（用於七對子判定）
+     *   meldCount:   int               副露數
+     *   isAllPairs:  boolean           是否全部都是對子（七對子）
+     *   qingPeng:    boolean           是否有清碰（碰風牌且手上無字牌）
+     *   daChe:       boolean           是否有大車（0-1-2 或 8-9-10 各一個完整順子組）
+     * }
+     */
+    analyzeHand(playerIndex) {
+        const hand = this.players[playerIndex] || [];
+        const melds = this.melds[playerIndex] || [];
+
+        const counts = {};
+        const bump = (t) => {
+            if (!t) return;
+            const key = `${t.suit}_${t.num}`;
+            counts[key] = (counts[key] || 0) + 1;
+        };
+        hand.forEach(bump);
+
+        // 副露的碰/槓 → 都算刻子；吃 → 算順子（不影響字牌統計）
+        const triplets = [];
+        const seqs = [];
+        melds.forEach(meld => {
+            if (meld.type === 'peng' || meld.type === 'kang') {
+                const t = meld.tiles[0];
+                bump(t);
+                bump(t);
+                bump(t);
+                triplets.push({ suit: t.suit, num: t.num });
+            } else if (meld.type === 'chi') {
+                const sorted = [...meld.tiles].sort((a, b) => a.num - b.num);
+                sorted.forEach(bump);
+                seqs.push(sorted.map(t => ({ suit: t.suit, num: t.num })));
+            }
+        });
+
+        // 手牌裡的刻子（count >= 3）
+        Object.keys(counts).forEach(key => {
+            const c = counts[key];
+            if (c >= 3) {
+                const [suit, num] = key.split('_');
+                triplets.push({ suit, num: parseInt(num) });
+            }
+        });
+
+        // 風牌 / 三元牌刻子數
+        const windCount = triplets.filter(t => t.suit === 'FENG').length;
+        const dragonCount = triplets.filter(t => t.suit === 'SANYUAN').length;
+
+        // 對子數
+        let pairs = 0;
+        Object.keys(counts).forEach(key => {
+            if (counts[key] >= 2) pairs += Math.floor(counts[key] / 2);
+        });
+
+        // 七對子：無副露 + 全部成對（14 張 = 7 對）
+        const isAllPairs = melds.length === 0 && hand.length === 14 &&
+            Object.keys(counts).every(k => counts[k] === 2);
+
+        // 清碰：有碰風牌，且手上沒有任何字牌（風/三元）
+        const hasWindPeng = melds.some(m => m.type === 'peng' && m.tiles[0].suit === 'FENG');
+        const hasHonorInHand = hand.some(t => t.suit === 'FENG' || t.suit === 'SANYUAN');
+        const qingPeng = hasWindPeng && !hasHonorInHand;
+
+        // 大車：0-1-2 與 8-9-10 兩台車（萬/筒/條 任一即可）
+        const cheSuits = ['WAN', 'TONG', 'TIAO'];
+        const daChe = cheSuits.some(suit => {
+            const c1 = counts[`${suit}_1`] || 0, c2 = counts[`${suit}_2`] || 0, c3 = counts[`${suit}_3`] || 0;
+            const c8 = counts[`${suit}_8`] || 0, c9 = counts[`${suit}_9`] || 0, c10 = counts[`${suit}_10`] || 0;
+            return c1 >= 1 && c2 >= 1 && c3 >= 1 && c8 >= 1 && c9 >= 1 && c10 >= 1;
+        });
+
+        return {
+            counts, triplets, windCount, dragonCount, pairs,
+            meldCount: melds.length,
+            isAllPairs, qingPeng, daChe,
+            handSize: hand.length,
+        };
+    }
+
     canHu(playerIndex, tile) {
         const hand = [...this.players[playerIndex], tile];
         // 副露的每個碰/吃/槓都算一個面子（必須帶，否則副露後永遠胡不了）
         const meldCount = this.melds[playerIndex].length;
         return this.checkWin(hand, meldCount);
+    }
+
+    /**
+     * 詐胡攔截：確認這張牌真的是「合法的勝利牌」。
+     *
+     * 分兩層：
+     *  1. 形狀檢查 —— 加進去後是否湊成 5 面子 + 1 對眼（checkWin）
+     *  2. 內容檢查 —— 這張牌必須是「合法的胡牌張」：
+     *     ・湊成順子（萬筒條的連續三張）→ 合法
+     *     ・湊成刻子（手上已有 2 張相同的）→ 合法
+     *     ・湊成對眼（手上已有 1 張相同的）→ 合法
+     *     ・否則就是「插三四」→ 詐胡
+     *
+     * 例外：七對子（手上 7 對 + 湊成一對 = 8 對 → 其實是 7 對 14 張）
+     *      這種情況湊的那張牌本身是對眼的一員，合法。
+     *
+     * @param {number} playerIndex 玩家
+     * @param {object} tile         宣告胡牌的牌
+     * @returns {boolean} true = 合法胡牌
+     */
+    isValidWinTile(playerIndex, tile) {
+        const hand = this.players[playerIndex] || [];
+        const meldCount = this.melds[playerIndex].length;
+
+        // 層 1：形狀檢查
+        const testHand = [...hand, tile];
+        if (!this.checkWin(testHand, meldCount)) return false;
+
+        // 層 2：內容檢查 —— 這張牌怎麼被用掉？
+        const sameCount = hand.filter(t => t.suit === tile.suit && t.num === tile.num).length;
+
+        // 情形 A：湊刻子（手上已有 2 張相同 → 這張是刻子第 3 張）
+        if (sameCount >= 2) return true;
+        // 情形 B：湊對眼（手上已有 1 張相同 → 這張是對眼第 2 張）
+        if (sameCount >= 1) return true;
+
+        // 情形 C：湊順子（萬筒條，且手上有相鄰的牌）
+        if (tile.suit !== 'FENG' && tile.suit !== 'SANYUAN') {
+            const has = (n) => hand.some(t => t.suit === tile.suit && t.num === n);
+            // 這張當順子的第 1/2/3 張
+            if (has(tile.num - 1) && has(tile.num - 2)) return true;
+            if (has(tile.num + 1) && has(tile.num + 2)) return true;
+            if (has(tile.num - 1) && has(tile.num + 1)) return true;
+        }
+
+        // 情形 D：七對子 —— 手牌已經是 7 對，這張是第 8 張湊成對
+        //         （此時 sameCount 必須 >= 1，已在情形 B 涵蓋）
+        // 情形 E：字牌湊成對（sameCount >= 1，已涵蓋）
+
+        return false;   // 插牌 → 詐胡
     }
     
     /**
@@ -1066,23 +1216,33 @@ class MahjongRenderer {
 // 自摸 = 自己摸到 winning tile
 // 花牌 = 每張花 +1
 const TAI_TYPES = {
+    // ---- 基本台 ----
     base:      { name: '底台',       tai: 1 },
     dealer:    { name: '莊家',       tai: 1 },
     zimo:      { name: '自摸',       tai: 1 },
+    lian1:     { name: '連莊',       tai: 1 },
+    lian2:     { name: '流局連莊',   tai: 2 },
+    sianlin:   { name: '三連莊',     tai: 8 },
+    // ---- 門清相關 ----
     menqing:   { name: '門前清',     tai: 3 },
     menfeng:   { name: '門風清',     tai: 3 },
-    daisangen: { name: '大三元',     tai: 8 },
-    siXi:      { name: '四喜',       tai: 8 },
-    sianlin:   { name: '三連莊',     tai: 8 },
-    lian2:     { name: '流局連莊',   tai: 2 },
-    lian1:     { name: '連莊',       tai: 1 },
-    tianhu:    { name: '天胡',       tai: 16 },
-    dihu:      { name: '地胡',       tai: 16 },
+    // ---- 牌型台 ----
+    sanyuan:   { name: '大三元',     tai: 8 },   // 中發白三個刻子
+    sixi:      { name: '大四喜',     tai: 8 },   // 東南西北四個刻子
+    qidui:     { name: '七對子',     tai: 4 },   // 七個對子（無副露）
+    dache:     { name: '大車',       tai: 2 },   // 兩台車（0-1-2 連續）
+    qingpeng:  { name: '清碰',       tai: 2 },   // 碰風牌（無字牌）
+    // ---- 花牌 / 槓 ----
     flowers:   { name: '花牌',       tai: 1 },
-    peng:      { name: '碰',         tai: 0 },   // 明碰不計台（但影響門前清）
-    chi:       { name: '吃',         tai: 0 },
     kang:      { name: '槓',         tai: 2 },
-    piao:      { name: '放炮',       tai: 0 },   // 放炮不輸台（簡易版）
+    // ---- 特殊胡 ----
+    tianhu:    { name: '天胡',       tai: 16 },  // 莊家第一張牌就胡
+    dihu:      { name: '地胡',       tai: 16 },  // 閒家第一巡摸到的第一張牌就胡
+    zimo3:     { name: '自摸三家',   tai: 2 },   // 自摸時三家都付
+    // ---- 0 台（不顯示，但影響門前清判定）----
+    peng:      { name: '碰',         tai: 0 },
+    chi:       { name: '吃',         tai: 0 },
+    piao:      { name: '放炮',       tai: 0 },
 };
 
 // ==================== 遊戲主類別 ====================
@@ -1096,8 +1256,14 @@ class MahjongGame {
         this.isPlayerTurn = false;
         this.scores = [0, 0, 0, 0];     // 四家的台數
         this.taiDetails = [{}, {}, {}, {}];  // 每家的台種明細
-        this.dealer = 0;               // 莊家（固定 0 = 玩家自己是莊）
+        this.dealer = 0;               // 莊家（0..3，每 4 局輪替；連莊時不換）
         this.dealerRound = 0;          // 連莊次數（莊家連莊時遞增）
+        this.dealerSeat = 0;           // 莊家座位（輪替用；連莊時保持）
+        this.firstTurn = true;         // 本局是否還沒有人打過牌（天胡/地胡判定用）
+        this.lastRoundStuck = false;   // 上一局是否流局（流局 → 莊家連莊）
+        this.dealerLianZhuang = false; // 本局莊家是否連莊（結算時設定，決定下一局是否換莊）
+        this.tianhuFlag = false;       // 本局是否出現天胡
+        this.dihuFlag = false;         // 本局是否出現地胡
         this.gameOver = false;
         
         this.init();
@@ -1149,9 +1315,14 @@ class MahjongGame {
         for (const [key, info] of Object.entries(detail)) {
             const def = TAI_TYPES[key];
             if (!def) continue;
-            // 0 台的台種（吃/碰/放炮）不顯示，只在有實際台數時列出
+            // 放炮是負台（info.tai 會被設成負數）→ 一律顯示
+            if (info.tai < 0) {
+                parts.push(`${def.name} ${info.tai}台`);
+                continue;
+            }
+            // 0 台的台種（吃/碰）不顯示，只在有實際台數時列出
             if (!def.tai) continue;
-            parts.push(def.name + (info.count > 1 ? `×${info.count}` : '') + ` ${info.tai}台`);
+            parts.push(def.name + (info.count > 1 ? `×${info.count}` : '') + ` ${def.tai}台`);
         }
         return parts.length ? parts.join('、') : '無台';
     }
@@ -1161,21 +1332,57 @@ class MahjongGame {
      * @param {number} winner    胡牌者
      * @param {boolean} isZimo   是否自摸
      */
-    settleWin(winner, isZimo) {
+    settleWin(winner, isZimo, opts = {}) {
         this.addTai(winner, 'base');          // 底台 1 台
         if (winner === this.dealer) this.addTai(winner, 'dealer');  // 莊家 1 台
+
+        // 牌型分析（手牌 + 副露）
+        const a = this.state.analyzeHand(winner);
+        const melds = a.meldCount;
+
         // 門前清：完全沒有副露
-        const melds = this.state.melds[winner].length;
         if (melds === 0) {
             this.addTai(winner, 'menqing');    // 門前清 3 台
         } else if (melds === 1 && this.state.melds[winner][0].type === 'peng') {
             this.addTai(winner, 'menfeng');    // 門風清 3 台（只有 1 個碰）
         }
-        if (isZimo) this.addTai(winner, 'zimo');   // 自摸 1 台
+
+        // ---- 進階牌型台 ----
+        if (a.dragonCount >= 3) this.addTai(winner, 'sanyuan');   // 大三元 8 台
+        if (a.windCount >= 4) this.addTai(winner, 'sixi');       // 大四喜 8 台
+        if (a.isAllPairs) this.addTai(winner, 'qidui');          // 七對子 4 台
+        if (a.daChe) this.addTai(winner, 'dache');               // 大車 2 台
+        if (a.qingPeng) this.addTai(winner, 'qingpeng');         // 清碰 2 台
+
+        if (isZimo) {
+            this.addTai(winner, 'zimo');        // 自摸 1 台
+            this.addTai(winner, 'zimo3');       // 自摸三家 2 台
+        }
+
+        // ---- 天胡 / 地胡 ----
+        // 天胡：莊家拿完 17 張（開門前）的第一張牌就是胡牌
+        // 地胡：閒家第一巡摸到的第一張牌就胡
+        if (opts.tianhu) this.addTai(winner, 'tianhu');   // 天胡 16 台
+        if (opts.dihu) this.addTai(winner, 'dihu');       // 地胡 16 台
+
+        // ---- 放炮：放炮者要付台（不是輸全部）----
+        // 規則：非自摸時，放炮者付「胡牌者台數 × 1/3」（四捨五入，至少 1 台）
+        if (!isZimo && opts.paoPlayer !== undefined && opts.paoPlayer >= 0) {
+            const paoTai = Math.max(1, Math.round(this.scores[winner] / 3));
+            this.scores[opts.paoPlayer] -= paoTai;
+            if (!this.taiDetails[opts.paoPlayer]) this.taiDetails[opts.paoPlayer] = {};
+            if (!this.taiDetails[opts.paoPlayer]['piao']) {
+                this.taiDetails[opts.paoPlayer]['piao'] = { count: 0, tai: 0 };
+            }
+            this.taiDetails[opts.paoPlayer]['piao'].count++;
+            this.taiDetails[opts.paoPlayer]['piao'].tai = -paoTai;
+        }
+
         // 連莊：莊家胡牌 → 下局還是莊家
         // 三連莊 8 台：莊家連續 3 局做莊且都胡，才成立
         if (winner === this.dealer) {
             this.dealerRound++;
+            this.dealerLianZhuang = true;                                // 下一局連莊
             this.addTai(winner, 'lian1');                                 // 連莊 1 台
             if (this.dealerRound >= 3) this.addTai(winner, 'sianlin');    // 三連莊 8 台
         }
@@ -1205,15 +1412,37 @@ class MahjongGame {
     init() {
         this.state.initWall();
         this.state.deal();
-        this.state.currentPlayer = 0;
+        // 莊家 = dealerSeat（0..3 輪替）。莊家開門多 1 張 → 發牌要依莊家座位調整
+        this.dealer = this.dealerSeat;
+        this.state.currentPlayer = this.dealer;
+        this.state.dealWithDealer(this.dealer);
         
         this.updateUI();
         this.updateMelds();
         this.renderer.updateHand(0, this.state.players[0]);
         
         // 莊家開局已有 17 張，直接進入打牌階段，不摸牌
-        this.isPlayerTurn = true;
-        document.getElementById('turnText').textContent = '你的回合';
+        this.isPlayerTurn = (this.dealer === 0);
+        document.getElementById('turnText').textContent =
+            this.dealer === 0 ? '你的回合（莊家）' : `玩家 ${this.dealer + 1} 的回合（莊家）`;
+        
+        // ⚠️ 莊家是 AI 時必須主動開打，否則整局卡死（棄牌 0、副露 0、130s 超時）
+        if (this.dealer !== 0) {
+            setTimeout(() => this.aiTurn(), CONFIG.AI_THINK_TIME);
+        }
+
+        // 天胡判定：莊家拿完開門牌後，手牌是否已經湊成胡牌型
+        if (this.dealer === 0) {
+            const hand = this.state.players[0];
+            if (this.state.checkWin(hand, 0)) {
+                this.tianhuFlag = true;
+                this.showMessage('天胡！莊家開門牌就是胡牌！');
+                this.speakSpecial('tianhu');
+                this.sound.playHu();
+                this.settleWin(0, false, { tianhu: true });
+                setTimeout(() => this.endGame('天胡！你贏了！🎉', 0), 2000);
+            }
+        }
         
         this.animate();
     }
@@ -1317,6 +1546,12 @@ class MahjongGame {
             this.currentClaim = null;
             this.claimContext = null;
             this.claimFromDiscard = false;   // 自摸，不是吃別人的牌
+            // 地胡：閒家第一巡摸到的第一張牌就胡（且不是莊家）
+            if (this.firstTurn && this.dealer !== 0) {
+                this.dihuFlag = true;
+                this.showMessage('地胡！第一巡第一張就胡！');
+                this.speakSpecial('dihu');
+            }
             this.showActions(['hu', 'pass']);
         }
         // 玩家現在等待點擊出牌
@@ -1325,11 +1560,18 @@ class MahjongGame {
     aiTurn() {
         const player = this.state.currentPlayer;
 
-        // AI 摸牌（drawTile 會自動處理花牌：亮出並補摸到一般牌）
-        const tile = this.state.drawTile(player);
-        if (!tile) {
-            this.endGame('流局');
-            return;
+        // ⚠️ 莊家開局已有 17 張（開門多 1 張）→ 不再摸牌，直接打牌
+        //    閒家開局 16 張 → 第一回合要摸 1 張變 17 張
+        const isDealerOpening = (player === this.dealer) && this.firstTurn &&
+            this.state.players[player].length > CONFIG.HAND_SIZE;
+        let tile = null;
+        if (!isDealerOpening) {
+            // AI 摸牌（drawTile 會自動處理花牌：亮出並補摸到一般牌）
+            tile = this.state.drawTile(player);
+            if (!tile) {
+                this.endGame('流局');
+                return;
+            }
         }
         this.sound.playDraw();
 
@@ -1342,10 +1584,16 @@ class MahjongGame {
         
         // AI 檢查胡牌（自摸；要帶副露數，否則副露後永遠胡不了）
         if (this.state.checkWin(this.state.players[player], this.state.melds[player].length)) {
+            // 地胡：閒家第一巡摸到的第一張牌就胡
+            if (this.firstTurn && this.dealer !== player) {
+                this.dihuFlag = true;
+                this.showMessage(`玩家 ${player + 1} 地胡！`);
+                this.speakSpecial('dihu');
+            }
             this.showMessage(`玩家 ${player + 1} 胡牌！`);
             this.speak('ai', 'hu', player);
             this.sound.playHu();
-            this.settleWin(player, true);           // 自摸
+            this.settleWin(player, true, { dihu: this.dihuFlag });  // 自摸（可能地胡）
             setTimeout(() => this.endGame(`玩家 ${player + 1} 獲勝`, player), 2000);
             return;
         }
@@ -1426,9 +1674,10 @@ class MahjongGame {
         const add = (player, type, tier) => all.push({ player, type, tier });
 
         // tier 1：胡（任何家）
-        if (this.state.canHu(0, tile)) add(0, 'hu', 1);
+        // 詐胡攔截：不仅要能湊成牌型，這張牌還必須是「合法的胡牌張」
+        if (this.state.canHu(0, tile) && this.state.isValidWinTile(0, tile)) add(0, 'hu', 1);
         for (const p of order) {
-            if (this.state.canHu(p, tile)) add(p, 'hu', 1);
+            if (this.state.canHu(p, tile) && this.state.isValidWinTile(p, tile)) add(p, 'hu', 1);
         }
         // tier 2：碰 / 槓
         if (this.state.canKang(0, tile)) add(0, 'kang', 2);
@@ -1510,7 +1759,7 @@ class MahjongGame {
             this.showMessage(`玩家 ${claim.player + 1} 胡牌！`);
             this.speak('ai', 'hu', claim.player);
             this.sound.playHu();
-            this.settleWin(claim.player, false);   // 吃別人打出的牌
+            this.settleWin(claim.player, false, { paoPlayer: this.state.lastDiscardPlayer });  // 榮牌
             this.endGame(`玩家 ${claim.player + 1} 獲勝`, claim.player);
             return;
         }
@@ -1617,7 +1866,9 @@ class MahjongGame {
         // 播放胡牌聲音
         this.sound.playHu();
         this.speak('you', 'hu', 0);
-        this.settleWin(0, !fromDiscard);  // 吃別人的牌 = 榮牌（非自摸）
+        // 放炮者 = 打出那張牌的人
+        const paoPlayer = fromDiscard ? this.state.lastDiscardPlayer : -1;
+        this.settleWin(0, !fromDiscard, { paoPlayer });  // 吃別人的牌 = 榮牌（非自摸）
         this.endGame('你胡牌了！🎉', 0);
     }
     
@@ -1988,7 +2239,9 @@ class MahjongGame {
         else {
             // 流局：台灣規則莊家連莊
             this.speakSpecial('exhaustive');
-            if (this.dealer === 0) this.dealerRound++;
+            this.lastRoundStuck = true;         // 流局 → 莊家連莊
+            this.dealerLianZhuang = true;       // 下一局莊家連莊
+            this.dealerRound++;
             this.addTai(this.dealer, 'lian2');   // 流局連莊 2 台
         }
         if (winner === 0) this.sound.playHu();
@@ -2024,17 +2277,36 @@ class MahjongGame {
         this.gameOver = false;
         this.scores = [0, 0, 0, 0];
         this.taiDetails = [{}, {}, {}, {}];
-        this.dealerRound = 0;
+        this.firstTurn = true;
+        this.tianhuFlag = false;
+        this.dihuFlag = false;
+
+        // 莊家輪替：莊家胡牌或流局 → 連莊（不換莊）；否則下一位做莊
+        // ⚠️ 用明確旗標 dealerLianZhuang（上一局莊家是否連莊）判斷，
+        //    不要用 dealerRound > 0 推導 —— 那是「連莊次數」不是「是否連莊」
+        if (!this.dealerLianZhuang) {
+            this.dealerSeat = (this.dealerSeat + 1) % 4;
+            this.dealerRound = 0;
+        }
+        this.dealer = this.dealerSeat;
+        this.dealerLianZhuang = false;   // 本局尚未連莊（結算時設定）
+
         this.state = new GameState();
         this.state.initWall();
-        this.state.deal();
-        this.state.currentPlayer = 0;
-        this.isPlayerTurn = true;
+        this.state.dealWithDealer(this.dealer);
+        this.state.currentPlayer = this.dealer;
+        this.isPlayerTurn = (this.dealer === 0);
         this.updateUI();
         this.updateMelds();
         this.renderer.updateHand(0, this.state.players[0]);
-        document.getElementById('turnText').textContent = '你的回合';
+        document.getElementById('turnText').textContent =
+            this.dealer === 0 ? '你的回合（莊家）' : `玩家 ${this.dealer + 1} 的回合（莊家）`;
         this.speakSpecial('start');
+
+        // ⚠️ 莊家是 AI 時必須主動開打，否則整局卡死
+        if (this.dealer !== 0) {
+            setTimeout(() => this.aiTurn(), CONFIG.AI_THINK_TIME);
+        }
     }
     
     animate() {
